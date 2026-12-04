@@ -1,0 +1,18 @@
+# 個人資料：對話紀錄與上傳的圖片不要上傳到 GitHub
+history/
+uploads/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Claude Code 本機設定
+.claude/settings.local.json
+
+# 系統 / 編輯器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
