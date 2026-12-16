@@ -32,7 +32,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .ci .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ci .x{opacity:0;border:0;background:none;cursor:pointer;color:var(--muted)}
 .ci:hover .x{opacity:1}
-.ci .b{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px}
+.ci .b,.route .b{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px}
 /* main */
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
 #top{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
@@ -46,6 +46,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 #msgs{max-width:820px;margin:0 auto;padding:24px 20px 40px}
 .empty{text-align:center;margin-top:18vh;color:var(--muted)}
 .empty h1{font-family:Georgia,"Times New Roman",serif;font-weight:400;color:var(--text);font-size:32px;margin:0 0 8px}
+.topics{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:20px}
+.topic{font-size:13px;border:1px solid var(--border);border-radius:999px;padding:4px 12px;cursor:pointer;background:var(--panel);color:var(--text)}
+.topic:hover{border-color:var(--accent);color:var(--accent)}
 .m{margin:18px 0}
 .m.user{display:flex;justify-content:flex-end}
 .m.user .bub{background:var(--user);border-radius:16px;padding:10px 16px;max-width:85%;white-space:pre-wrap;word-break:break-word}
@@ -91,6 +94,15 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .pi{position:relative;width:64px;height:64px;border-radius:10px;overflow:hidden;border:1px solid var(--border)}
 .pi img{width:100%;height:100%;object-fit:cover}
 .pi.up img{opacity:.4}
+.pi.file{width:auto;max-width:200px;padding:0 28px 0 10px;display:flex;align-items:center;gap:6px;font-size:12px;background:var(--tool)}
+.pi.file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pi.file.up{opacity:.5}
+.m.user .files{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-bottom:6px}
+.fchip{display:inline-flex;align-items:center;gap:6px;max-width:260px;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:10px;background:var(--tool);color:var(--text);text-decoration:none}
+.fchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fchip:hover{border-color:var(--accent)}
+#srvWarn{padding:8px 14px;font-size:13px;color:var(--err);background:var(--tool);border-bottom:1px solid var(--err)}
+#srvWarn[hidden]{display:none}
 .pi button{position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer;font-size:12px;line-height:20px;padding:0}
 #input{width:100%;border:0;outline:0;resize:none;background:transparent;max-height:40vh;min-height:26px;padding:4px 2px}
 #bar{display:flex;align-items:center;gap:6px;margin-top:4px}
@@ -104,7 +116,75 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .modechip.shell{color:#fff;background:#3b3b38;border-color:#3b3b38}
 #lightbox{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:9;cursor:zoom-out}
 #lightbox img{max-width:94vw;max-height:94vh}
-@media (max-width:760px){#side{position:fixed;z-index:5;height:100%}#cwd{width:160px}}
+.mdimg{display:block;max-width:min(100%,520px);max-height:420px;border-radius:10px;border:1px solid var(--border);margin:6px 0;cursor:zoom-in}
+.modechip.graph{color:#fff;background:var(--accent);border-color:var(--accent)}
+/* 右側工具面板 */
+#tools{width:310px;background:var(--side);border-left:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;overflow:auto}
+#tools.hide{display:none}
+#tools h3{margin:0;padding:14px 16px 8px;font-size:15px;display:flex;align-items:center}
+#tools h3 .grow{flex:1}
+.tcard{margin:6px 12px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+.tcard.on{border-color:var(--accent)}
+.trow{display:flex;align-items:center;gap:8px}
+.trow .tt{flex:1;font-weight:600;font-size:14px}
+.tdesc{font-size:12px;color:var(--muted);margin-top:4px}
+.sw{position:relative;width:36px;height:20px;flex-shrink:0}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:var(--border);border-radius:999px;cursor:pointer;transition:.2s}
+.sw span:before{content:"";position:absolute;width:16px;height:16px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+span{background:var(--accent)}
+.sw input:checked+span:before{transform:translateX(16px)}
+.gnote{font-size:11px;color:var(--muted);margin:2px 14px 12px}
+/* Claude 用量 */
+.ulim{margin-top:10px}
+.ulim .uh{display:flex;justify-content:space-between;font-size:13px}
+.ulim .uh b{font-variant-numeric:tabular-nums}
+.ubar{height:6px;background:var(--border);border-radius:999px;overflow:hidden;margin:5px 0 3px}
+.ubar i{display:block;height:100%;background:var(--accent);border-radius:999px;transition:width .3s}
+.ubar i.warn{background:#d4a017}.ubar i.full{background:var(--err)}
+#usageMore{font-size:12px;margin-top:8px}
+#usageMore summary{cursor:pointer;color:var(--muted)}
+#usageMore pre{white-space:pre-wrap;font-size:11px;background:var(--code);border:1px solid var(--border);border-radius:8px;padding:8px;margin:6px 0 0;max-height:260px;overflow:auto}
+/* 圖形模式：關係圖 */
+#graphWrap{border-bottom:1px solid var(--border);background:var(--bg);flex-shrink:0}
+#gBar{display:flex;align-items:center;gap:8px;padding:4px 14px;font-size:13px}
+#gBar .grow{flex:1}
+#gBar .tdesc{margin:0}
+#graphView{position:relative;overflow:hidden}
+#graphWrap.collapsed #graphView{display:none}
+#gEdges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.gedge path{fill:none;stroke:var(--border);stroke-width:2;transition:stroke .2s,opacity .2s}
+.gedge .gdot{display:none;fill:var(--accent)}
+.gedge.dispatch path{stroke:var(--accent);stroke-width:2.5;stroke-dasharray:8 6;animation:flow .5s linear infinite}
+.gedge.dispatch .gdot{display:inline}
+.gedge.done path{stroke:var(--accent);stroke-width:2.5}
+.gedge.dim path{opacity:.35}
+@keyframes flow{to{stroke-dashoffset:-14}}
+.gnode{position:absolute;width:150px;height:76px;background:var(--panel);border:2px solid var(--border);border-radius:16px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;user-select:none;
+  transition:border-color .2s,opacity .2s,transform .15s}
+.gnode:hover{transform:translateY(-2px);border-color:var(--muted)}
+.gnode .gname{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:136px}
+.gnode .gstat{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:136px}
+.gnode.root{border-width:3px}
+.gnode.sel{outline:2px dashed var(--accent);outline-offset:4px}
+.gnode.sel::before{content:"💬 對話對象";position:absolute;top:-24px;font-size:11px;color:var(--accent);white-space:nowrap}
+.gnode.thinking,.gnode.tool{border-color:#e0a100;animation:glowY 1.2s ease-in-out infinite}
+.gnode.replying{border-color:var(--accent);animation:glowA 1s ease-in-out infinite}
+.gnode.done{border-color:var(--accent)}
+.gnode.dim{opacity:.45}
+.gnode.thinking .gstat,.gnode.tool .gstat{color:#b07d00}
+.gnode.replying .gstat{color:var(--accent)}
+.gnode.thinking .gstat::after,.gnode.tool .gstat::after,.gnode.replying .gstat::after{content:"";display:inline-block;width:1.3em;text-align:left;animation:dots 1.2s steps(1) infinite}
+@keyframes glowY{50%{box-shadow:0 0 0 9px rgba(224,161,0,.22)}}
+@keyframes glowA{50%{box-shadow:0 0 0 9px rgba(201,100,66,.22)}}
+@keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+.m.user .to{font-size:12px;color:var(--accent);margin-bottom:4px}
+/* 對話中的分派紀錄 */
+.route{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;background:var(--tool);border:1px dashed var(--accent);border-radius:10px;padding:7px 12px;margin:6px 0}
+.route .ag{font-weight:600;color:var(--accent)}
+.route .why{color:var(--muted);flex-basis:100%}
+@media (max-width:760px){#side{position:fixed;z-index:5;height:100%}#cwd{width:160px}#tools{position:fixed;right:0;z-index:5;height:100%}}
 </style>
 </head>
 <body>
@@ -118,7 +198,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     <div id="top">
       <button class="ib" id="toggleSide" title="側欄">☰</button>
       <div class="field">模式
-        <select id="mode"><option value="claude">Claude</option><option value="shell">Shell 指令</option></select>
+        <select id="mode"><option value="claude">Claude</option><option value="graph">圖形模式 (多 agent)</option><option value="shell">Shell 指令</option></select>
       </div>
       <div class="field" id="pmField">權限
         <select id="pm">
@@ -133,15 +213,21 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       </div>
       <div class="grow"></div>
       <div class="field">目錄 <input id="cwd" spellcheck="false"></div>
+      <button class="ib" id="toggleTools" title="工具">🧰</button>
     </div>
+    <div id="graphWrap">
+      <div id="gBar"><span>🕸 <b>Agent 關係圖</b></span><span class="tdesc">點 agent 直接問它 · 點主要 agent 恢復自動分派</span><span class="grow"></span><button class="ib" id="gCollapse" title="收合 / 展開">▾</button></div>
+      <div id="graphView"><svg id="gEdges"></svg><div id="gNodes"></div></div>
+    </div>
+    <div id="srvWarn" hidden></div>
     <div id="scroll"><div id="msgs"></div></div>
     <div id="composer">
       <div id="box">
         <div id="pending"></div>
-        <textarea id="input" rows="1" placeholder="輸入訊息，或貼上 / 拖曳圖片…"></textarea>
+        <textarea id="input" rows="1" placeholder="輸入訊息，或貼上 / 拖曳圖片、檔案…"></textarea>
         <div id="bar">
-          <button class="ib" id="attach" title="上傳圖片">📎</button>
-          <input type="file" id="file" accept="image/*" multiple hidden>
+          <button class="ib" id="attach" title="上傳檔案 (圖片、文件、程式碼…)">📎</button>
+          <input type="file" id="file" multiple hidden>
           <button class="modechip" id="modeChip"></button>
           <div class="grow"></div>
           <button id="send" title="送出 (Enter)">↑</button>
@@ -150,6 +236,26 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <div class="hint">Enter 送出 · Shift+Enter 換行 · 指令會在這台電腦上真的執行</div>
     </div>
   </main>
+  <aside id="tools">
+    <h3><span class="grow">🧰 工具</span><button class="ib" id="closeTools" title="關閉">✕</button></h3>
+    <div class="tcard" id="graphCard">
+      <div class="trow">
+        <span>🕸</span><span class="tt">圖形模式</span>
+        <label class="sw"><input type="checkbox" id="graphToggle"><span></span></label>
+      </div>
+      <div class="tdesc">輸入的提示詞先交給「主要 agent」判斷，再分派給最適合的 agent 處理。agent 定義在 <code>agents.json</code>。</div>
+    </div>
+    <div class="gnote" id="graphPanel">開啟後主畫面上方會出現 Agent 關係圖。每個 agent 各自保有對話記憶；修改 agents.json 後重新整理即可。</div>
+    <div class="tcard" id="usageCard">
+      <div class="trow">
+        <span>📈</span><span class="tt">Claude 用量</span>
+        <button class="ib" id="usageRefresh" title="重新查詢" style="font-size:14px;padding:2px 6px">⟳</button>
+      </div>
+      <div class="tdesc" id="usageStatus">對應 Claude Code 的 <code>/usage</code>（訂閱方案的額度）</div>
+      <div id="usageLimits"></div>
+      <details id="usageMore" hidden><summary>完整內容</summary><pre></pre></details>
+    </div>
+  </aside>
 </div>
 <div id="lightbox"><img></div>
 <script>
@@ -253,6 +359,7 @@ function inline(s){
   s = esc(s)
     .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<em>$2</em>')
+    .replace(/!\[([^\]]*)\]\((\/uploads\/[\w.\-]+)\)/g, (_, alt, u) => `<img class="mdimg" src="${withTok(u)}" alt="${alt}">`)
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
   return s.replace(/\u0000(\d+)\u0000/g, (_,i) => '<code>' + esc(codes[i]) + '</code>');
 }
@@ -319,8 +426,18 @@ function renderParts(msg){
         + `</div></details>`;
     }
     else if (p.kind === 'term') h += `<div class="term">${esc(p.text) || '<span style="opacity:.5">(無輸出)</span>'}</div>`;
-    else if (p.kind === 'error') h += `<div class="err">${esc(p.text)}</div>`;
+    else if (p.kind === 'error') h += `<div class="err">${esc(p.text)}</div>` + (AUTH_ERR.test(p.text || '') ? AUTH_HINT : '');
     else if (p.kind === 'meta') h += `<div class="meta">${esc(p.text)}</div>`;
+    else if (p.kind === 'route'){
+      if (p.failed) h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} 執行失敗，沒有分派</div>`;
+      else if (!p.agent) h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} 判斷中…</div>`;
+      else if (p.direct) h += `<div class="route">👤 直接詢問 → <span class="ag">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</span></div>`;
+      else h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} → <span class="ag">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</span>`
+        + (p.fallback ? '<span class="b">預設</span>' : '')
+        + (p.duration_ms ? `<span class="meta" style="margin:0">${(p.duration_ms/1000).toFixed(1)}s</span>` : '')
+        + (p.reason ? `<span class="why">${esc(p.reason)}</span>` : '')
+        + (p.task ? `<span class="why">交辦：${esc(p.task)}</span>` : '') + '</div>';
+    }
   }
   if (msg.live) h += '<div class="typing"><i></i><i></i><i></i></div>';
   return h;
@@ -330,20 +447,29 @@ function msgEl(m){
   d.className = 'm ' + m.role;
   if (m.role === 'user'){
     const imgs = (m.images||[]).map(u => `<img src="${esc(withTok(u))}">`).join('');
-    d.innerHTML = `<div class="wrap">${imgs?`<div class="imgs">${imgs}</div>`:''}${m.text?`<div class="bub ${m.shell?'shellcmd':''}">${m.shell?'$ ':''}${esc(m.text)}</div>`:''}</div>`;
+    const files = (m.files||[]).map(f => `<a class="fchip" href="${esc(withTok(f.url))}" download="${esc(f.name)}" title="${esc(f.name)}">📄<span>${esc(f.name)}</span></a>`).join('');
+    d.innerHTML = `<div class="wrap">${m.to?`<div class="to">→ ${esc(m.to)}</div>`:''}${imgs?`<div class="imgs">${imgs}</div>`:''}${files?`<div class="files">${files}</div>`:''}${m.text?`<div class="bub ${m.shell?'shellcmd':''}">${m.shell?'$ ':''}${esc(m.text)}</div>`:''}</div>`;
   } else {
     d.innerHTML = `<div class="as">${renderParts(m)}</div>`;
   }
   return d;
 }
+const TOPICS = ['LAN', 'Firmware upgrade', 'LED', 'CDRouter', '5GNR', 'AVSystem', 'Network'];
+// clicking a topic tag puts "[Topic] " in front of the input (replacing an earlier tag)
+$('#msgs').addEventListener('click', e => {
+  const b = e.target.closest('.topic'); if (!b) return;
+  const rest = inp.value.replace(/^\[[^\]\n]*\]\s*/, '');
+  inp.value = `[${b.dataset.topic}] ` + rest;
+  autosize(); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+});
 function renderChat(){
   const c = cur(); const box = $('#msgs'); box.innerHTML = '';
   if (c && !c.messages){
     box.innerHTML = '<div class="empty"><div>載入中…</div></div>';
   } else if (!c || !c.messages.length){
-    box.innerHTML = `<div class="empty"><h1>今天想做什麼？</h1><div>文字或圖片會送到這台電腦的 command line 執行<br>工作目錄：${esc(settings.cwd||'')}</div></div>`;
+    box.innerHTML = `<div class="empty"><h1>今天想做什麼？</h1><div>文字或圖片會送到這台電腦的 command line 執行<br>工作目錄：${esc(settings.cwd||'')}</div><div class="topics">${TOPICS.map(t => `<button class="topic" data-topic="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
   } else c.messages.forEach(m => { const e = msgEl(m); m._el = e; box.appendChild(e); });
-  renderList(); scrollDown(true);
+  renderList(); scrollDown(true); graphFromChat();
 }
 function renderList(){
   const l = $('#chatList'); l.innerHTML = '';
@@ -351,7 +477,7 @@ function renderList(){
   store.chats.forEach(c => {
     const d = document.createElement('div');
     d.className = 'ci' + (c.id === store.current ? ' on' : '');
-    d.innerHTML = `<span class="t">${esc(c.title||'新對話')}</span>${c.mode==='shell'?'<span class="b">sh</span>':''}<button class="x" title="刪除">✕</button>`;
+    d.innerHTML = `<span class="t">${esc(c.title||'新對話')}</span>${c.mode==='shell'?'<span class="b">sh</span>':c.mode==='graph'?'<span class="b">🕸</span>':''}<button class="x" title="刪除">✕</button>`;
     d.onclick = async e => {
       if (e.target.classList.contains('x')){
         if (running?.chatId === c.id){ alert('這個對話正在執行中，請先停止'); return; }
@@ -384,11 +510,153 @@ function applySettings(){
   $('#pm').value = settings.pm || 'default';
   $('#model').value = settings.model || '';
   $('#cwd').value = settings.cwd || '';
-  const sh = $('#mode').value === 'shell';
+  const mode = $('#mode').value, sh = mode === 'shell', gr = mode === 'graph';
   $('#pmField').style.display = $('#modelField').style.display = sh ? 'none' : '';
-  $('#modeChip').textContent = sh ? '⌨ Shell' : '✦ Claude';
-  $('#modeChip').className = 'modechip' + (sh ? ' shell' : '');
-  $('#input').placeholder = sh ? '輸入 PowerShell 指令…' : '輸入訊息，或貼上 / 拖曳圖片…';
+  const ta = gr ? agentById(gTarget()) : null;   // 圖形模式下直接對話的 agent (沒有 = 自動分派)
+  $('#modeChip').textContent = sh ? '⌨ Shell' : gr ? (ta ? `🕸 → ${ta.icon || ''} ${ta.name}` : '🕸 自動分派') : '✦ Claude';
+  $('#modeChip').className = 'modechip' + (sh ? ' shell' : gr ? ' graph' : '');
+  $('#input').placeholder = sh ? '輸入 PowerShell 指令…'
+    : gr ? (ta ? `直接對 ${ta.icon || ''} ${ta.name} 說…` : '輸入訊息，主要 agent 會分派給適合的 agent…')
+    : '輸入訊息，或貼上 / 拖曳圖片、檔案…';
+  $('#graphToggle').checked = gr;
+  $('#graphCard').classList.toggle('on', gr);
+  $('#tools').classList.toggle('hide', !settings.toolsOpen);
+  if (settings.toolsOpen) loadUsage();
+  const wrap = $('#graphWrap'), wasHidden = wrap.style.display === 'none' || wrap.classList.contains('collapsed');
+  wrap.style.display = gr ? '' : 'none';
+  wrap.classList.toggle('collapsed', !!settings.graphCollapsed);
+  $('#gCollapse').textContent = settings.graphCollapsed ? '▸' : '▾';
+  if (gr && !settings.graphCollapsed && (wasHidden || !$('#gNodes').children.length)) layoutGraph();
+  else updateGraph();
+}
+
+// ---------- 圖形模式 ----------
+// 主要 agent 在上、各 agent 在下的關係圖；點 agent 可直接對它說話，執行時節點與連線會動態顯示狀態
+let AGENTS = {router: {name: '主要 agent'}, agents: []};
+// G.router: idle | thinking | done
+// G.agents[id]: idle | thinking | tool | replying | done | dim     G.edges[id]: dispatch | done | dim
+const G = {router: 'idle', agents: {}, stat: {}, edges: {}, routedTo: null};
+const NW = 150, NH = 76;
+const agentById = id => (AGENTS.agents || []).find(a => a.id === id);
+const gTarget = () => agentById(settings.graphTarget) ? settings.graphTarget : '';
+function gReset(){ G.router = 'idle'; G.agents = {}; G.stat = {}; G.edges = {}; G.routedTo = null; }
+
+// ---------- Claude 登入失效 ----------
+// 與 server.py 的 AUTH_ERROR 相同；登入是 Claude Code 自己管理的，這裡只能提示使用者重新登入
+var AUTH_ERR = /failed to authenticate|oauth|not logged in|please run \/login|invalid api key/i;
+var AUTH_HINT = '<div class="meta">🔑 這是 Claude Code 的登入失效，不是本程式的錯誤。請在這台電腦的終端機執行 '
+  + '<code>claude auth login</code> 重新登入（或執行 <code>claude</code> 後輸入 <code>/login</code>），完成後直接重送訊息即可，不需要重啟伺服器。</div>';
+
+// ---------- Claude 用量 (/usage) ----------
+// 伺服器端執行 `claude -p /usage` (本機指令，不花費額度)，並快取 60 秒
+const USAGE_LABEL = {'current session': '目前工作階段 (5 小時)', 'current week (all models)': '本週 (所有模型)'};
+var usageBusy = false, usageAt = 0;   // var：applySettings 可能在這行之前就被呼叫
+async function loadUsage(force){
+  if (usageBusy || (!force && Date.now() - usageAt < 60000)) return;
+  usageBusy = true;
+  const st = $('#usageStatus'), btn = $('#usageRefresh');
+  btn.disabled = true; st.textContent = '查詢中…';
+  try {
+    const d = await apiJson('/api/usage' + (force ? '?refresh=1' : ''));
+    usageAt = Date.now();
+    const box = $('#usageLimits'); box.innerHTML = '';
+    for (const l of d.limits || []){
+      const p = Math.max(0, Math.min(100, l.percent)), el = document.createElement('div');
+      el.className = 'ulim';
+      el.innerHTML = '<div class="uh"><span></span><b></b></div><div class="ubar"><i></i></div><div class="tdesc"></div>';
+      el.querySelector('span').textContent = USAGE_LABEL[l.label.toLowerCase()] || l.label;
+      el.querySelector('b').textContent = l.percent + '%';
+      const bar = el.querySelector('i');
+      bar.style.width = p + '%'; bar.className = p >= 90 ? 'full' : p >= 70 ? 'warn' : '';
+      el.querySelector('.tdesc').textContent = l.resets ? '重置：' + l.resets : '';
+      box.appendChild(el);
+    }
+    $('#usageMore').hidden = !d.text;
+    $('#usageMore pre').textContent = d.text || '';
+    st.textContent = (d.limits || []).length ? '更新於 ' + new Date(d.fetched || Date.now()).toLocaleTimeString()
+      : '沒有額度資訊 (可能是用 API key 計費，請看完整內容)';
+  } catch(e){
+    st.textContent = '⚠ 查詢失敗：' + e.message;
+  } finally { usageBusy = false; btn.disabled = false; }
+}
+$('#usageRefresh').onclick = () => loadUsage(true);
+
+async function loadAgents(){
+  try { AGENTS = await apiJson('/api/agents'); }
+  catch(e){ saveWarn('讀不到 agent 清單 (' + e.message + ')，伺服器可能是舊版本，請重新啟動 server.py'); }
+  applySettings(); layoutGraph(); graphFromChat();
+}
+
+function layoutGraph(){
+  const view = $('#graphView'), ag = AGENTS.agents || [];
+  if (!view || !view.offsetParent) return;   // 沒顯示時不排版
+  const W = view.clientWidth;
+  const perRow = Math.max(1, Math.min(ag.length || 1, Math.floor((W - 16) / (NW + 22))));
+  const rows = Math.max(1, Math.ceil(ag.length / perRow));
+  const rootY = 30, rowY0 = 170, rowGap = NH + 56;
+  view.style.height = (rowY0 + (rows - 1) * rowGap + NH + 22) + 'px';
+  const root = {x: W / 2 - NW / 2, y: rootY};
+  const sx = W / 2, sy = rootY + NH;
+  let nodes = nodeHtml('router', '🧭', AGENTS.router?.name || '主要 agent', '負責判斷訊息要交給哪個 agent', root.x, root.y);
+  let edges = '';
+  ag.forEach((a, i) => {
+    const r = Math.floor(i / perRow), inRow = Math.min(perRow, ag.length - r * perRow), col = i % perRow;
+    const span = W / inRow, x = span * col + span / 2 - NW / 2, y = rowY0 + r * rowGap;
+    const tx = x + NW / 2, ty = y;
+    const d = `M${sx},${sy} C${sx},${sy + 55} ${tx},${ty - 55} ${tx},${ty}`;
+    edges += `<g class="gedge" data-id="${esc(a.id)}"><path d="${d}"/>`
+      + `<circle class="gdot" r="5"><animateMotion dur="1.1s" repeatCount="indefinite" path="${d}"/></circle></g>`;
+    nodes += nodeHtml(a.id, a.icon || '🤖', a.name || a.id, a.description || '', x, y);
+  });
+  $('#gEdges').innerHTML = edges;
+  $('#gNodes').innerHTML = nodes;
+  updateGraph();
+}
+function nodeHtml(id, icon, name, desc, x, y){
+  return `<div class="gnode${id === 'router' ? ' root' : ''}" data-id="${esc(id)}" style="left:${x}px;top:${y}px" title="${esc(desc)}">`
+    + `<div class="gname">${esc(icon)} ${esc(name)}</div><div class="gstat"></div></div>`;
+}
+
+const STAT = {idle: '閒置', thinking: '思考中', tool: '使用工具', replying: '回覆中', done: '完成', dim: '閒置'};
+function updateGraph(){
+  const target = gTarget();
+  document.querySelectorAll('.gnode').forEach(n => {
+    const id = n.dataset.id;
+    const s = id === 'router' ? G.router : (G.agents[id] || 'idle');
+    n.className = 'gnode' + (id === 'router' ? ' root' : '') + ' ' + s
+      + ((id === 'router' ? !target : id === target) ? ' sel' : '');
+    let txt;
+    if (id === 'router'){
+      const to = agentById(G.routedTo);
+      txt = s === 'thinking' ? '判斷要交給誰' : s === 'done' && to ? '已分派 → ' + to.name : '自動分派';
+    } else txt = G.stat[id] || STAT[s];
+    n.querySelector('.gstat').textContent = txt;
+  });
+  document.querySelectorAll('.gedge').forEach(e => { e.setAttribute('class', 'gedge ' + (G.edges[e.dataset.id] || '')); });
+}
+// 執行中更新某個 agent 的狀態 (只在畫面顯示的就是執行中的對話時)
+function gSet(id, state, stat){
+  if (!running || running.chatId !== store.current) return;
+  if (G.agents[id] === state && (G.stat[id] || '') === (stat || '')) return;
+  G.agents[id] = state; G.stat[id] = stat || '';
+  updateGraph();
+}
+// 沒在執行時，顯示目前對話最後一次的分派結果
+function graphFromChat(){
+  if (running && running.chatId === store.current) return;
+  gReset();
+  const c = cur(); let last = null;
+  if (c && c.mode === 'graph' && c.messages)
+    for (const m of c.messages) for (const p of (m.parts || [])) if (p.kind === 'route' && p.agent) last = p;
+  if (last && agentById(last.agent)){
+    if (!last.direct){ G.router = 'done'; G.routedTo = last.agent; G.edges[last.agent] = 'done'; }
+    G.agents[last.agent] = 'done'; G.stat[last.agent] = '上次處理';
+  }
+  updateGraph();
+}
+function pickTarget(id){
+  settings.graphTarget = id === 'router' ? '' : id;
+  saveSettings(); applySettings(); inp.focus();
 }
 function applyChatMode(){ const c = cur(); if (c && c.mode){ settings.mode = c.mode; saveSettings(); applySettings(); } }
 async function openChat(c){
@@ -399,38 +667,55 @@ async function openChat(c){
   if (store.current === c.id || !store.current) renderChat();
 }
 $('#mode').onchange = () => { settings.mode = $('#mode').value; saveSettings(); applySettings(); };
-$('#modeChip').onclick = () => { settings.mode = settings.mode === 'shell' ? 'claude' : 'shell'; saveSettings(); applySettings(); };
+$('#modeChip').onclick = () => {   // claude → graph → shell → claude
+  settings.mode = {claude: 'graph', graph: 'shell', shell: 'claude'}[settings.mode || 'claude'] || 'claude';
+  saveSettings(); applySettings();
+};
+$('#gNodes').addEventListener('click', e => { const n = e.target.closest('.gnode'); if (n) pickTarget(n.dataset.id); });
+$('#gCollapse').onclick = () => { settings.graphCollapsed = !settings.graphCollapsed; saveSettings(); applySettings(); };
+let gW = 0;   // 只有寬度改變才重新排版 (排版會改高度，避免無限觸發)
+new ResizeObserver(() => { const w = $('#graphView').clientWidth; if (w && w !== gW && settings.mode === 'graph'){ gW = w; layoutGraph(); } }).observe($('#graphView'));
+$('#graphToggle').onchange =e => { settings.mode = e.target.checked ? 'graph' : 'claude'; saveSettings(); applySettings(); };
+$('#toggleTools').onclick = () => { settings.toolsOpen = !settings.toolsOpen; saveSettings(); applySettings(); };
+$('#closeTools').onclick = () => { settings.toolsOpen = false; saveSettings(); applySettings(); };
 $('#pm').onchange = () => { settings.pm = $('#pm').value; saveSettings(); };
 $('#model').onchange = () => { settings.model = $('#model').value; saveSettings(); };
 $('#cwd').onchange = () => { settings.cwd = $('#cwd').value.trim(); saveSettings(); };
 $('#toggleSide').onclick = () => $('#side').classList.toggle('hide');
 $('#newChat').onclick = () => { setCurrent(null); renderChat(); $('#input').focus(); };
 
-// ---------- images ----------
+// ---------- 附件 (圖片與一般檔案) ----------
+const MAX_FILE_MB = 20;   // 與 server.py 的 MAX_UPLOAD 相同
 function addFiles(files){
   for (const f of files){
-    if (!f.type.startsWith('image/')) continue;
-    const item = {id: uid(), name: f.name || 'paste.png', uploading: true};
-    pending.push(item);
+    if (f.size > MAX_FILE_MB * 1024 * 1024){ alert(`「${f.name}」超過 ${MAX_FILE_MB}MB，無法上傳`); continue; }
+    const isImg = f.type.startsWith('image/') && /^image\/(png|jpeg|gif|webp|bmp)$/.test(f.type);
+    const item = {id: uid(), name: f.name || (isImg ? 'paste.png' : 'file'), isImg, uploading: true};
+    pending.push(item); renderPending();
     const r = new FileReader();
     r.onload = async () => {
-      item.preview = r.result; renderPending();
+      if (isImg) item.preview = r.result;
+      renderPending();
       try {
         const res = await fetch('/api/upload', {method:'POST', headers:H, body: JSON.stringify({name:item.name, data:r.result})});
-        const j = await res.json();
+        const j = await res.json().catch(() => ({error: 'HTTP ' + res.status}));
         if (!res.ok) throw new Error(j.error);
-        Object.assign(item, {uploading:false, url:j.url, file:j.name});
-      } catch(e){ alert('上傳失敗: ' + e.message); pending = pending.filter(x => x !== item); }
+        Object.assign(item, {uploading:false, url:j.url, file:j.name, isImg: j.kind === 'image'});
+        if (j.text_error) saveWarn(`「${item.name}」已上傳，但無法轉成文字 (Claude 可能讀不到內容)：${j.text_error}`);
+      } catch(e){ alert(`「${item.name}」上傳失敗: ` + e.message); pending = pending.filter(x => x !== item); }
       renderPending();
     };
+    r.onerror = () => { alert(`「${item.name}」讀取失敗`); pending = pending.filter(x => x !== item); renderPending(); };
     r.readAsDataURL(f);
   }
 }
 function renderPending(){
   const p = $('#pending'); p.innerHTML = '';
   pending.forEach(it => {
-    const d = document.createElement('div'); d.className = 'pi' + (it.uploading ? ' up' : '');
-    d.innerHTML = `<img src="${it.preview||''}"><button>✕</button>`;
+    const d = document.createElement('div'); d.className = 'pi' + (it.isImg ? '' : ' file') + (it.uploading ? ' up' : '');
+    d.title = it.name + (it.uploading ? ' (上傳中…)' : '');
+    d.innerHTML = it.isImg ? `<img src="${it.preview||''}"><button>✕</button>`
+      : `📄<span>${esc(it.name)}</span><button>✕</button>`;
     d.querySelector('button').onclick = () => { pending = pending.filter(x => x !== it); renderPending(); };
     p.appendChild(d);
   });
@@ -439,7 +724,7 @@ function renderPending(){
 $('#attach').onclick = () => $('#file').click();
 $('#file').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
 $('#input').addEventListener('paste', e => {
-  const fs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+  const fs = [...(e.clipboardData?.files || [])];
   if (fs.length){ e.preventDefault(); addFiles(fs); }
 });
 let dragN = 0;
@@ -479,12 +764,15 @@ async function send(){
     try { await loadChat(c); } catch(e){ alert('載入對話失敗: ' + e.message); return; }
   }
   if (!c || (c.mode && c.mode !== mode && c.messages.length)){
-    c = {id: uid(), title: '', mode, messages: [], sessionId: null, updated: Date.now()};
+    c = {id: uid(), title: '', mode, messages: [], sessionId: null, agentSessions: {}, updated: Date.now()};
     store.chats.unshift(c); setCurrent(c.id);
   }
   c.mode = mode;
-  if (!c.title) c.title = (text || '圖片').slice(0, 40);
-  const um = {role:'user', text, images: imgs.map(i => i.url), shell: mode === 'shell'};
+  if (!c.title) c.title = (text || imgs.find(i => !i.isImg)?.name || '圖片').slice(0, 40);
+  const um = {role:'user', text, images: imgs.filter(i => i.isImg).map(i => i.url),
+              files: imgs.filter(i => !i.isImg).map(i => ({name: i.name, url: i.url})), shell: mode === 'shell'};
+  const ta = mode === 'graph' ? agentById(gTarget()) : null;
+  if (ta) um.to = (ta.icon ? ta.icon + ' ' : '') + ta.name;   // 直接問某個 agent
   const am = {role:'assistant', parts: [], live: true};
   c.messages.push(um, am);
   inp.value = ''; autosize(); pending = []; renderPending();
@@ -496,8 +784,9 @@ async function send(){
   const st = {textByMsg: {}, deltaMsgs: new Set(), curText: null, tools: {}, term: null};
   try {
     const res = await fetch('/api/chat', {method:'POST', headers:H, signal: ctrl.signal, body: JSON.stringify({
-      run_id: runId, mode, message: text, images: imgs.map(i => i.file),
-      session_id: c.sessionId, permission_mode: settings.pm || 'default', model: settings.model || '', cwd: settings.cwd || ''
+      run_id: runId, mode, message: text, files: imgs.map(i => i.file),
+      session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
+      permission_mode: settings.pm || 'default', model: settings.model || '', cwd: settings.cwd || ''
     })});
     if (!res.ok || !res.body){
       const j = await res.json().catch(() => ({error: res.statusText}));
@@ -520,7 +809,9 @@ async function send(){
     else am.parts.push({kind:'error', text: String(e.message || e)});
   }
   am.live = false; running = null; updateSend();
+  if (settings.toolsOpen) loadUsage(true);   // 跑完一次就更新用量
   await saveChat(c); renderChat();
+  graphFromChat();
 }
 
 function handle(ev, c, am, st){
@@ -530,18 +821,61 @@ function handle(ev, c, am, st){
   }
   if (ev.type === 'stderr'){ am.parts.push({kind:'error', text: ev.text}); return; }
   if (ev.type === 'exit'){
+    if (c.mode === 'graph' && running?.chatId === store.current){   // 圖：結束的 agent 標成完成，連線變實線
+      if (st.agent){
+        G.agents[st.agent] = ev.code === 0 ? 'done' : 'idle'; G.stat[st.agent] = ev.code === 0 ? '' : '已停止';
+        if (G.edges[st.agent] === 'dispatch') G.edges[st.agent] = 'done';
+      }
+      if (G.router === 'thinking') G.router = 'idle';
+      updateGraph();
+    }
     if (c.mode === 'shell') am.parts.push({kind:'meta', text: `exit code ${ev.code}`});
     else if (ev.code !== 0 && !am.parts.some(p => p.kind === 'meta')) am.parts.push({kind:'error', text:`claude 結束代碼 ${ev.code}`});
     return;
   }
+  if (ev.type === 'route_start'){   // 圖形模式：主要 agent 開始判斷
+    st.route = {kind: 'route', router: ev.router};
+    am.parts.push(st.route);
+    if (running?.chatId === store.current){ gReset(); G.router = 'thinking'; updateGraph(); }
+    return;
+  }
+  if (ev.type === 'route' && ev.failed){   // 主要 agent 本身執行失敗 (錯誤內容接著由 stderr 送來)
+    Object.assign(st.route || (st.route = am.parts[am.parts.push({kind: 'route'}) - 1]), {failed: true});
+    if (running?.chatId === store.current){ gReset(); updateGraph(); }
+    return;
+  }
+  if (ev.type === 'route'){         // 主要 agent 選好了 (或使用者直接指定)
+    Object.assign(st.route || (st.route = am.parts[am.parts.push({kind: 'route'}) - 1]), {
+      agent: ev.agent, name: ev.name, icon: ev.icon, reason: ev.reason, task: ev.task,
+      fallback: ev.fallback, duration_ms: ev.duration_ms, direct: !!ev.direct});
+    st.agent = ev.agent;
+    if (running?.chatId === store.current){
+      gReset();
+      G.router = ev.direct ? 'idle' : 'done'; G.routedTo = ev.direct ? null : ev.agent;
+      for (const a of AGENTS.agents || []) if (a.id !== ev.agent){ G.agents[a.id] = 'dim'; G.edges[a.id] = 'dim'; }
+      G.edges[ev.agent] = ev.direct ? '' : 'dispatch';   // 虛線 + 移動的點：正在分派給這個 agent
+      G.agents[ev.agent] = 'thinking'; G.stat[ev.agent] = '';
+      updateGraph();
+    }
+    return;
+  }
   if (ev.type !== 'claude') return;
   const d = ev.data;
-  if (d.session_id) c.sessionId = d.session_id;
+  if (d.session_id){
+    if (st.agent){ c.agentSessions = c.agentSessions || {}; c.agentSessions[st.agent] = d.session_id; }   // 每個 agent 各自的 session
+    else c.sessionId = d.session_id;
+  }
   if (d.type === 'stream_event'){
     const e = d.event || {};
-    if (e.type === 'message_start'){ st.curMsg = e.message?.id; st.curText = null; }
-    else if (e.type === 'content_block_start'){ st.curText = null; }
+    if (e.type === 'message_start'){ st.curMsg = e.message?.id; st.curText = null; if (st.agent) gSet(st.agent, 'thinking'); }
+    else if (e.type === 'content_block_start'){
+      st.curText = null;
+      const b = e.content_block || {};
+      if (st.agent && b.type === 'tool_use') gSet(st.agent, 'tool', '使用工具：' + b.name);
+      else if (st.agent && b.type === 'thinking') gSet(st.agent, 'thinking');
+    }
     else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta'){
+      if (st.agent) gSet(st.agent, 'replying');
       if (!st.curText){ st.curText = {kind:'text', text:''}; am.parts.push(st.curText); }
       st.curText.text += e.delta.text;
       if (st.curMsg) st.deltaMsgs.add(st.curMsg);
@@ -556,6 +890,7 @@ function handle(ev, c, am, st){
     }
   } else if (d.type === 'user'){
     for (const b of (Array.isArray(d.message?.content) ? d.message.content : [])){
+      if (b.type === 'tool_result' && st.agent) gSet(st.agent, 'thinking');
       if (b.type === 'tool_result' && st.tools[b.tool_use_id]){
         st.tools[b.tool_use_id].result = b.content ?? ''; st.tools[b.tool_use_id].isError = !!b.is_error;
       }
@@ -580,7 +915,7 @@ document.addEventListener('click', e => {
     navigator.clipboard.writeText(e.target.nextElementSibling.textContent);
     e.target.textContent = '已複製'; setTimeout(() => e.target.textContent = '複製', 1200);
   }
-  if (e.target.tagName === 'IMG' && e.target.closest('.imgs')){ $('#lightbox img').src = e.target.src; $('#lightbox').style.display = 'flex'; }
+  if (e.target.tagName === 'IMG' && (e.target.closest('.imgs') || e.target.classList.contains('mdimg'))){ $('#lightbox img').src = e.target.src; $('#lightbox').style.display = 'flex'; }
 });
 $('#lightbox').onclick = () => $('#lightbox').style.display = 'none';
 
@@ -591,8 +926,15 @@ $('#lightbox').onclick = () => $('#lightbox').style.display = 'none';
     const cfg = await r.json();
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude){ settings.mode = 'shell'; saveSettings(); }
+    // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
+    const SERVER_API = 2;
+    if (!(cfg.api >= SERVER_API) || cfg.stale){
+      const w = $('#srvWarn');
+      w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';
+      w.hidden = false;
+    }
   } catch(e){}
-  applySettings();
+  applySettings(); loadAgents();
   try {
     await migrateLocal();
     await refreshList();

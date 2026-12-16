@@ -11,12 +11,15 @@
 
 - **Claude 模式**：透過 `claude -p` 對話，即時顯示文字、工具呼叫（可展開看輸入與結果）、花費與耗時
 - **多輪對話**：用 `--resume <session_id>` 接續同一個 Claude session
+- **圖形模式（多 agent）**：由「主要 agent」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令
-- **圖片**：貼上、拖曳或點 📎 上傳，Claude 會用 Read 工具讀取圖片
+- **圖片與檔案**：貼上、拖曳或點 📎 上傳（單檔上限 20MB）。圖片會顯示預覽；其他檔案（文件、程式碼、CSV、PDF…）以檔案卡片顯示，Claude 會依檔案類型讀取。Word 檔（`.docx`；`.doc`、`.rtf`、`.odt` 需要本機裝有 Microsoft Word）上傳時會自動轉出一份 `.txt`，讓 Claude 不需額外權限就能讀取內容。Shell 模式下附件路徑在 `$FILES`，圖片另外在 `$IMAGES`
 - **可調整**：權限模式、模型、工作目錄
 - **對話紀錄存在伺服器端**（`history/`），換瀏覽器、換裝置都看得到
 - 可隨時停止執行中的指令（會結束整個行程樹）
 - 支援深色模式
+- **主題標籤**：新對話畫面可點選主題（LAN、LED、AVSystem…），自動在訊息前加上 `[主題]`
+- **Claude 用量**：右側 🧰 工具面板顯示 `/usage` 的額度（目前工作階段、本週），開啟面板與每次執行完會自動更新
 
 ## 需求
 
@@ -49,6 +52,21 @@ python server.py --host 0.0.0.0 --token mysecret
 # 開啟 http://<這台電腦的IP>:4041/?token=mysecret
 ```
 
+## 可攜版 / 打包（Windows）
+
+把 Python 裝進專案目錄，整個資料夾就能直接複製到別台電腦使用：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup_portable.ps1              # 下載 Python embeddable 到 runtime\python
+powershell -ExecutionPolicy Bypass -File setup_portable.ps1 -WithClaude  # 另外把 claude.exe 複製到 runtime\bin (約 380MB)
+powershell -ExecutionPolicy Bypass -File pack.ps1                        # 打包成 dist\claude_gui-<日期>.zip
+```
+
+- `start.bat` 偵測到 `runtime\` 時會把它放到 PATH 最前面，所以 server 本身、agent 呼叫的 `python tools/...`、`claude` 都會用目錄內的版本
+- 打包預設**排除** `history/`、`uploads/`、API key 檔、`.git`；要連對話紀錄一起帶走加 `-IncludeData`
+- 對方電腦仍需登入 Claude Code（帳號資訊在使用者目錄 `~/.claude`，不在專案內）；API key 要另外設定
+- 不建議用 PyInstaller：agent 是用 shell 執行 `python tools/*.py`，打包成單一 exe 後就沒有 `python` 可以呼叫
+
 ## 權限模式
 
 `claude -p` 是非互動模式，無法跳出「是否允許」的確認，所以需要確認的工具會被直接拒絕。請在網頁上方的「權限」選單調整：
@@ -72,12 +90,54 @@ python server.py --host 0.0.0.0 --token mysecret
 
 有工具被拒時，回覆最下方會顯示被拒的工具名稱。
 
+## 圖形模式（多 agent）
+
+在模式選單選「圖形模式」，或打開右側 🧰 工具面板的開關：
+
+1. 訊息先交給「主要 agent」，由它選出最適合的 agent 並寫一句交辦說明
+2. 選中的 agent 執行任務，關係圖會顯示思考中、使用工具、回覆中等狀態
+3. 點關係圖上的 agent 可以直接對它說話，不經過分派；點主要 agent 恢復自動分派
+
+每個 agent 在同一則對話裡各自保有記憶，彼此看不到對方的內容。自動分派時每則訊息會多一次 `claude` 呼叫。
+
+agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網頁即可：
+
+| 欄位 | 說明 |
+|---|---|
+| `router.model` | 主要 agent 使用的模型 |
+| `router.fallback` | 判斷失敗時改用的 agent `id` |
+| `agents[].id` | 英數字、`_`、`-`，最多 32 字元 |
+| `agents[].name` / `icon` | 顯示名稱與圖示 |
+| `agents[].description` | 給主要 agent 判斷用的說明 |
+| `agents[].instructions` | 給該 agent 的角色說明 |
+| `agents[].model` | 選填，該 agent 專用的模型 |
+| `agents[].allowed_tools` | 選填，不需確認就能用的工具，例如只放行 `python {BASE}/tools/gemini.py` |
+
+`instructions` 和 `allowed_tools` 裡的 `{BASE}` 會被換成專案目錄。
+
+## 圖片處理 agent (Gemini)
+
+圖形模式裡的「🎨 圖片處理」agent 會透過 `tools/gemini.py` 呼叫 Google Gemini 來生成圖片、修改圖片或看圖回答問題，生成的圖片存在 `uploads/` 並直接顯示在對話裡。
+
+1. 到 [Google AI Studio](https://aistudio.google.com/apikey) 取得 API key
+2. 把 key 存成專案根目錄的 `gemini_key.txt`（已加入 `.gitignore`），或設定環境變數 `GEMINI_API_KEY` 後重新啟動伺服器
+3. 換模型：設定環境變數 `GEMINI_IMAGE_MODEL`（預設 `gemini-3.1-flash-image`）或 `GEMINI_TEXT_MODEL`（預設 `gemini-3.5-flash-lite`）
+
+## ChatGPT agent (OpenAI)
+
+「🤖 ChatGPT」agent 會透過 `tools/openai_chat.py` 呼叫 OpenAI API，用來詢問 GPT、看圖或生成圖片。
+
+1. 把 OpenAI API key 存成專案根目錄的 `openai_key.txt`（已加入 `.gitignore`），或設定環境變數 `OPENAI_API_KEY` 後重新啟動伺服器
+2. 換模型：設定環境變數 `OPENAI_TEXT_MODEL`（預設 `gpt-5-mini`）或 `OPENAI_IMAGE_MODEL`（預設 `gpt-image-1`）
+
+> 使用這兩個 agent 時，問題和附上的圖片會送到 Google 或 OpenAI 的伺服器，請勿傳送機密資料。
+
 ## 資料存放位置
 
 | 資料 | 位置 |
 |---|---|
 | GUI 對話紀錄 | `history/<chat_id>.json` |
-| 上傳的圖片 | `uploads/` |
+| 上傳的圖片與檔案 | `uploads/` |
 | Claude 的 session（實際上下文） | `~/.claude/projects/<工作目錄>/<session_id>.jsonl` |
 | 介面設定（模式、權限、模型、目錄） | 瀏覽器 localStorage |
 
@@ -91,7 +151,7 @@ python server.py --host 0.0.0.0 --token mysecret
    ▼                                │
 server.py  (ThreadingHTTPServer)
    │  subprocess
-   ├─ claude -p --output-format stream-json ...   (Claude 模式)
+   ├─ claude -p --output-format stream-json ...   (Claude 模式；圖形模式會先多跑一次主要 agent)
    └─ powershell -Command ... / bash -lc ...       (Shell 模式)
 ```
 
@@ -100,19 +160,28 @@ server.py  (ThreadingHTTPServer)
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | GET | `/api/config` | 預設工作目錄、claude 路徑、平台 |
+| GET | `/api/agents` | agent 清單（讀自 `agents.json`） |
+| GET | `/api/usage` | Claude 用量，快取 60 秒；`?refresh=1` 強制更新 |
 | POST | `/api/chat` | 執行一輪對話 / 指令，回傳 SSE 串流 |
 | POST | `/api/stop` | 停止執行中的 run |
-| POST | `/api/upload` | 上傳圖片（base64 data URL，上限 20MB） |
+| POST | `/api/upload` | 上傳圖片或任何檔案（base64 data URL，上限 20MB） |
 | GET | `/api/chats` | 對話列表 |
 | GET / PUT / DELETE | `/api/chats/<id>` | 讀取 / 儲存 / 刪除對話 |
-| GET | `/uploads/<name>` | 讀取上傳的圖片 |
+| GET | `/uploads/<name>` | 讀取上傳的檔案（圖片直接顯示，其他檔案一律以下載方式回傳） |
 
 ## 專案結構
 
 ```
 server.py           後端伺服器
 static/index.html   前端介面
+agents.json         圖形模式的 agent 定義
+tools/gemini.py     呼叫 Gemini（問答、看圖、生圖）
+tools/openai_chat.py  呼叫 OpenAI（問答、看圖、生圖）
 start.bat           Windows 啟動腳本
+setup_portable.ps1  下載可攜版 Python 到 runtime/
+pack.ps1            打包成 zip
+runtime/            可攜版執行環境（自動建立，不提交）
+dist/               打包輸出（自動建立，不提交）
 history/            對話紀錄（自動建立，不提交）
-uploads/            上傳的圖片（自動建立，不提交）
+uploads/            上傳的圖片與檔案（自動建立，不提交）
 ```
