@@ -1,0 +1,28 @@
+# 用法 (在這個資料夾)：
+#   1. 複製 .env.example 成 .env，填入 CLAUDE_CODE_OAUTH_TOKEN 等設定
+#   2. docker compose up -d --build
+#   3. 開啟 http://127.0.0.1:4041/   (有設 CLAUDE_GUI_TOKEN 的話加上 ?token=...)
+#   停止：docker compose down      看 log：docker compose logs -f
+services:
+  claude-gui:
+    build: .
+    image: claude-gui:latest
+    container_name: claude-gui
+    init: true                 # 回收結束的子行程 (claude、bash 會開很多子行程)
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4041:4041"  # 只讓這台電腦連；要給區網用改成 "4041:4041" 並務必設定 CLAUDE_GUI_TOKEN
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}   # Claude 登入 (在主機執行 claude setup-token 取得)
+      CLAUDE_GUI_TOKEN: ${CLAUDE_GUI_TOKEN:-}                 # 網頁的存取密碼
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}                     # 圖片處理 agent (tools/gemini.py)
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ./history:/app/history          # 對話紀錄 (跟 Windows 版共用同一份)
+      - ./uploads:/app/uploads          # 上傳的檔案
+      - ./agents.json:/app/agents.json  # 改 agents.json 不用重建映像檔
+      - claude-home:/home/app/.claude   # Claude Code 的設定、plugin、session (容器專用，不跟 Windows 共用)
+      - ${WORKSPACE_DIR:-./workspace}:/workspace   # Claude 可以讀寫的工作目錄 (主機資料夾)
+
+volumes:
+  claude-home:

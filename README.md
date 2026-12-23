@@ -7,9 +7,14 @@
 
 > ⚠️ 這個工具會在你的電腦上**真的執行指令**。對外開放時務必設定 `--token`。
 
+## 畫面
+
+![Claude GUI 畫面：左側對話列表、上方 Agent 關係圖、右側工具面板](docs/GUI.png)
+
 ## 功能
 
 - **Claude 模式**：透過 `claude -p` 對話，即時顯示文字、工具呼叫（可展開看輸入與結果）、花費與耗時
+- **斜線指令**：Claude 模式可直接輸入 `/context`、`/cost`、`/model`、skills 等（交給 `claude -p`，不花費額度）；`/plugin`、`/mcp list`、`/doctor` 這類互動式指令會改用對應的 CLI 子指令執行（例如 `/plugin install frontend-design@claude-plugins-official` → `claude plugin install …`）。輸入 `/help` 看完整用法
 - **多輪對話**：用 `--resume <session_id>` 接續同一個 Claude session
 - **圖形模式（多 agent）**：由「主要 agent」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令

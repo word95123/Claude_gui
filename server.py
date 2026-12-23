@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -181,7 +182,7 @@ def safe_model(m):
     return m if m and re.match(r"^[\w.\-\[\]]+$", m) else ""
 CONFIG = {"token": None, "cwd": os.getcwd()}
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 2
+API_VERSION = 7
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -207,7 +208,7 @@ def list_chats():
             except (OSError, ValueError):
                 continue
             out.append({"id": fn[:-5], "title": c.get("title") or "", "mode": c.get("mode") or "claude",
-                        "updated": c.get("updated") or 0})
+                        "updated": c.get("updated") or 0, "description": c.get("description") or ""})
     out.sort(key=lambda c: c["updated"], reverse=True)
     return out
 
@@ -234,6 +235,36 @@ def write_chat(cid, chat):
         os.replace(tmp, p)
 
 
+MAX_TITLE, MAX_DESC = 100, 20000
+
+
+def update_chat_meta(cid, title, description):
+    """只改對話的名稱與描述 (描述 = 這個對話的 skill)，不動訊息內容；對話還沒存過就建立一個空的"""
+    p = chat_path(cid)
+    if not p:
+        return None
+    with HISTORY_LOCK:
+        try:
+            with open(p, encoding="utf-8") as f:
+                chat = json.load(f)
+        except (OSError, ValueError):
+            chat = {"messages": [], "mode": "claude", "updated": int(time.time() * 1000)}
+        chat.update(id=cid, title=title, description=description)
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(chat, f, ensure_ascii=False)
+        os.replace(tmp, p)
+    return chat
+
+
+def skill_prompt(title, description):
+    """把對話描述包成附加的系統提示，讓 Claude 每一輪都依照它執行"""
+    return ("# 這個對話的 skill (使用者設定)\n"
+            "使用者為這個對話設定了下面的任務說明。請把它當作這個對話的 skill：每一則訊息都依照它的目的、"
+            "步驟與輸出格式來執行；與使用者當下的明確要求衝突時，以使用者當下的要求為準。\n\n"
+            "## 名稱\n%s\n\n## 說明\n%s\n" % (title or "(未命名)", description.strip()))
+
+
 def delete_chat(cid):
     p = chat_path(cid)
     with HISTORY_LOCK:
@@ -245,7 +276,10 @@ def delete_chat(cid):
 
 
 # ---------- Claude 用量 (/usage) ----------
-USAGE_LINE = re.compile(r"^\s*(.+?):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*\S\s*resets\s+(.+?))?\s*$", re.I)
+# 例：Current session: 8% used · 5m of 5h · resets Dec 21, 2:20pm (Asia/Taipei)
+#    (「·」之間的欄位會隨 Claude Code 版本增減，所以只抓百分比，重置時間另外找)
+USAGE_LINE = re.compile(r"^\s*(.+?):\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$", re.I)
+USAGE_RESETS = re.compile(r"\bresets\s+(.+?)\s*$", re.I)
 USAGE_CACHE = {"at": 0, "data": None}
 USAGE_LOCK = threading.Lock()
 USAGE_TTL = 60   # 秒；每次查詢都要啟動 claude，所以短時間內重複查詢直接用快取
@@ -272,11 +306,311 @@ def claude_usage(force=False):
         for line in text.split("\n"):
             m = USAGE_LINE.match(line)
             if m:
+                rest = m.group(3) or ""
+                rs = USAGE_RESETS.search(rest)
+                extra = [s.strip() for s in re.split(r"\s+[·•|]\s+", rest) if s.strip(" ·•|")
+                         and not USAGE_RESETS.search(s)]   # 例如 "5m of 5h"、"day 5 of 7"
                 limits.append({"label": m.group(1).strip(), "percent": float(m.group(2)),
-                               "resets": (m.group(3) or "").strip()})
+                               "resets": rs.group(1) if rs else "", "detail": " · ".join(extra).strip(" ·")})
         data = {"limits": limits, "text": text, "fetched": int(time.time() * 1000)}
         USAGE_CACHE.update(at=time.time(), data=data)
         return data
+
+
+# ---------- Plugin ----------
+# 搜尋：讀取 Claude Code 已設定的 marketplace 目錄 (.claude-plugin/marketplace.json)，
+#       refresh 時先執行 `claude plugin marketplace update` 從網路 (GitHub) 抓最新目錄
+# 安裝：執行 `claude plugin install <name>@<marketplace>`，等同互動模式的 /plugin install
+# 管理：uninstall / enable / disable 對應 `claude plugin <動作> <id>`
+PLUGIN_ID = re.compile(r"^[A-Za-z0-9][\w.\-]{0,99}@[A-Za-z0-9][\w.\-]{0,99}$")
+PLUGIN_LOCK = threading.Lock()   # 同時間只跑一個 plugin 指令，避免同時改到 Claude Code 的設定檔
+
+
+def run_claude(args, timeout=120):
+    """執行 claude 子指令，回傳 (exit code, stdout, stderr)"""
+    if not CLAUDE:
+        return -1, "", "找不到 claude 指令"
+    env = os.environ.copy()
+    for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
+        env.pop(k, None)
+    try:
+        r = subprocess.run([CLAUDE] + args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=timeout, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return -1, "", "執行逾時"
+    except OSError as e:
+        return -1, "", "無法執行 claude: %s" % e
+    dec = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n").strip()
+    return r.returncode, dec(r.stdout), dec(r.stderr)
+
+
+def run_claude_json(args, default):
+    code, out, _ = run_claude(args + ["--json"])
+    try:
+        return json.loads(out) if code == 0 else default
+    except ValueError:
+        return default
+
+
+def last_json_line(text):
+    """`claude plugin ... --json` 會在 stdout 印一行 JSON 結果 (前後可能夾雜說明文字)"""
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                pass
+    return {}
+
+
+def plugin_catalog():
+    """所有 marketplace 的 plugin 清單：[{id, name, marketplace, description, ...}]"""
+    items = []
+    for mk in run_claude_json(["plugin", "marketplace", "list"], []):
+        loc = mk.get("installLocation") or ""
+        try:
+            with open(os.path.join(loc, ".claude-plugin", "marketplace.json"), encoding="utf-8") as f:
+                plugins = json.load(f).get("plugins") or []
+        except (OSError, ValueError):
+            continue
+        for p in plugins:
+            name = str(p.get("name") or "")
+            if not name:
+                continue
+            author = p.get("author")
+            src = p.get("source")
+            items.append({"id": "%s@%s" % (name, mk.get("name")), "name": name, "marketplace": mk.get("name"),
+                          "description": str(p.get("description") or ""), "category": p.get("category") or "",
+                          "author": (author.get("name") if isinstance(author, dict) else author) or "",
+                          "homepage": p.get("homepage") or "",
+                          # 由 marketplace 指定的指令安裝 → 安裝前需要使用者同意
+                          "needs_command": isinstance(src, dict) and (src.get("source") == "command"
+                                                                      or "headersHelper" in src)})
+    return items
+
+
+def plugin_installed():
+    """已安裝的 plugin：{id: {enabled, scope, ...}}"""
+    return {p["id"]: p for p in run_claude_json(["plugin", "list"], []) if isinstance(p, dict) and p.get("id")}
+
+
+def plugin_state(info):
+    return {"installed": bool(info), "enabled": bool(info and info.get("enabled")),
+            "scope": (info or {}).get("scope") or ""}
+
+
+def plugin_search(query, refresh=False, limit=20):
+    with PLUGIN_LOCK:
+        note = ""
+        if refresh:
+            code, out, err = run_claude(["plugin", "marketplace", "update"], timeout=180)
+            note = "已從網路更新 marketplace" if code == 0 else "更新 marketplace 失敗，使用本機目錄：%s" % (
+                err or out)[-200:]
+        catalog = plugin_catalog()
+        installed = plugin_installed()
+    q = query.strip().lower()
+    if "@" in q:   # 使用者直接輸入完整 id
+        q = q.split("@", 1)[0]
+
+    squash = lambda s: re.sub(r"[\s\-_.]+", "", s)   # "code review" 與 "code-review" 視為相同
+    words = [w for w in re.split(r"[\s\-_.]+", q) if w]
+
+    def score(p):
+        n = p["name"].lower()
+        if squash(n) == squash(q):
+            return 100
+        if squash(n).startswith(squash(q)):
+            return 80
+        if squash(q) in squash(n):
+            return 60
+        if words and all(w in n for w in words):
+            return 50
+        hay = n + " " + p["description"].lower()
+        return 20 + len(words) if words and all(w in hay for w in words) else 0
+
+    ranked = sorted(((score(p), p) for p in catalog), key=lambda t: (-t[0], t[1]["name"]))
+    results = [dict(p, **plugin_state(installed.get(p["id"]))) for s, p in ranked if s > 0][:limit]
+    return {"query": query, "results": results, "total": len(catalog), "note": note}
+
+
+def plugin_list():
+    """已安裝 plugin 的清單 (給「已安裝」分頁用)，盡量補上 marketplace 目錄裡的說明"""
+    with PLUGIN_LOCK:
+        installed = plugin_installed()
+        catalog = {p["id"]: p for p in plugin_catalog()}
+    out = []
+    for pid, info in sorted(installed.items()):
+        name, _, mk = pid.partition("@")
+        c = catalog.get(pid, {})
+        out.append(dict({"id": pid, "name": info.get("displayName") or name, "marketplace": mk,
+                         "description": c.get("description") or info.get("summary") or "",
+                         "author": c.get("author") or "", "category": c.get("category") or info.get("category") or ""},
+                        **plugin_state(info)))
+    return {"results": out}
+
+
+def plugin_result(code, out, err, pid):
+    """整理 CLI 的 --json 結果給前端"""
+    res = last_json_line(out)
+    text = "\n".join(s for s in (out, err) if s)[-3000:]
+    ok = code == 0 and res.get("outcome", "ok") == "ok"
+    return {"ok": ok, "id": pid, "message": res.get("message") or (text if not ok else ""),
+            "failure": res.get("failureCode") or "", "output": text}
+
+
+def plugin_install(pid, accept=""):
+    """安裝 plugin。需要執行 marketplace 指令的 plugin 第一次會回 needs_consent + 要執行的指令，
+    使用者在網頁上同意後再帶 accept=<sha256> 呼叫一次 (CLI 的 --accept-command)，只會接受那一個指令"""
+    if not PLUGIN_ID.fullmatch(pid or ""):
+        return {"ok": False, "error": "plugin id 格式應為 名稱@marketplace"}
+    if accept and not re.fullmatch(r"[0-9a-f]{64}", accept):
+        return {"ok": False, "error": "同意碼格式錯誤"}
+    with PLUGIN_LOCK:
+        if pid not in {p["id"] for p in plugin_catalog()}:
+            return {"ok": False, "error": "marketplace 裡找不到 %s，請先搜尋或更新 marketplace" % pid}
+        args = ["plugin", "install", pid, "--scope", "user", "--json"]
+        if accept:
+            args += ["--accept-command", accept]
+        code, out, err = run_claude(args, timeout=300)
+    r = plugin_result(code, out, err, pid)
+    shown = last_json_line(out).get("shownCommand")
+    if not r["ok"] and isinstance(shown, dict) and shown.get("sha256"):
+        r["consent"] = {"kind": shown.get("kind") or "", "command": shown.get("command") or "",
+                        "mode": shown.get("mode") or "", "sha256": shown["sha256"]}
+        if accept and "inside a Claude Code session" in (out + err):
+            # CLI 的保護：在 Claude Code 裡啟動的程式不能代替使用者同意，只能到自己的終端機安裝
+            r["consent_blocked"] = True
+            r["message"] = ("這個伺服器是在 Claude Code 裡面啟動的，Claude Code 不允許從這裡同意執行指令。"
+                            "請用 start.bat 重新啟動伺服器，或在自己的終端機執行：claude plugin install %s" % pid)
+        elif accept and shown["sha256"] != accept:
+            r["message"] = "marketplace 的安裝指令已經變更，請重新檢視新的指令後再決定是否同意"
+        elif not accept:
+            r["needs_consent"] = True
+    return r
+
+
+def plugin_action(pid, action):
+    """解除安裝 / 啟用 / 停用已安裝的 plugin"""
+    if action not in ("uninstall", "enable", "disable"):
+        return {"ok": False, "error": "不支援的動作"}
+    if not PLUGIN_ID.fullmatch(pid or ""):
+        return {"ok": False, "error": "plugin id 格式應為 名稱@marketplace"}
+    with PLUGIN_LOCK:
+        info = plugin_installed().get(pid)
+        # CLI 對沒安裝的 plugin 執行 enable/disable 也會回成功 (只改設定檔)，所以這裡先擋
+        if not info:
+            return {"ok": False, "error": "%s 沒有安裝" % pid}
+        args = ["plugin", action, pid, "--json"]
+        if info.get("scope") in ("user", "project", "local"):
+            args += ["--scope", info["scope"]]
+        code, out, err = run_claude(args, timeout=180)
+        r = plugin_result(code, out, err, pid)
+        if r["failure"] == "already_in_goal_state":   # 已經是想要的狀態，當作成功
+            r["ok"] = True
+        r.update(plugin_state(plugin_installed().get(pid)))
+    return r
+
+
+# ---------- Shell 模式 (Windows PowerShell) 的中文編碼 ----------
+# 問題：Windows 內建指令的輸出編碼不一致 —— ipconfig、ping、netstat、cmd 固定用系統代碼頁 (繁中 = Big5/cp950)，
+#       netsh 等較新的程式卻輸出 UTF-8。PowerShell 只能用「一種」編碼解讀外部程式的輸出，
+#       不管設成哪一種，總有一邊會變成亂碼 (原本設成 UTF-8，所以 ipconfig 的中文壞掉)。
+# 做法：
+#   1. PowerShell 用 Latin-1 解讀外部程式輸出 → 每個位元組原封不動地傳出來
+#   2. PowerShell 自己產生的文字 (cmdlet 結果、錯誤訊息、Write-Host) 在輸出前轉成 UTF-8 位元組
+#   3. 伺服器逐行解碼：是合法 UTF-8 就用 UTF-8，否則用系統代碼頁 (Big5)
+OEM_CP = 0
+if IS_WIN:
+    try:
+        import ctypes
+        OEM_CP = ctypes.windll.kernel32.GetOEMCP()
+    except Exception:
+        OEM_CP = 0
+OEM_ENC = "cp%d" % OEM_CP if OEM_CP else "mbcs"
+PS_WRAP = (
+    "$__raw=[Text.Encoding]::GetEncoding(28591);[Console]::OutputEncoding=$__raw;"
+    "$__u8=New-Object Text.UTF8Encoding($false,$true);"
+    "$__oem=[Text.Encoding]::GetEncoding(%d,[Text.EncoderFallback]::ExceptionFallback,[Text.DecoderFallback]::ExceptionFallback);"
+    # 一行文字：有超出 Latin-1 的字元 → 一定是 PowerShell 自己的字串，轉 UTF-8；
+    # 只有 0x80~0xFF → 原始位元組若是合法 UTF-8 或系統代碼頁就原樣送出，否則當成 PowerShell 的西歐字元 (é ± ×) 轉 UTF-8
+    "function __cg_line($s){"
+    " if($s -match '[^\\x00-\\xff]'){return $__raw.GetString([Text.Encoding]::UTF8.GetBytes($s))}"
+    " if($s -notmatch '[\\x80-\\xff]'){return $s}"
+    " $b=$__raw.GetBytes($s);"
+    " try{[void]$__u8.GetString($b);return $s}catch{};"
+    " try{[void]$__oem.GetString($b);return $s}catch{};"
+    " return $__raw.GetString([Text.Encoding]::UTF8.GetBytes($s))};"
+    # 指令從環境變數讀取；所有輸出 (含錯誤、Write-Host) 都經過 __cg_line；外部程式的 stderr 還原成純文字
+    "& { try { . ([scriptblock]::Create($env:CG_SHELL_CMD)) } catch { $_ } } *>&1"
+    " | ForEach-Object { if($_ -is [Management.Automation.ErrorRecord] -and $_.FullyQualifiedErrorId -like 'NativeCommandError*')"
+    " { $_.Exception.Message } else { $_ } }"
+    " | Out-String -Stream -Width 160 | ForEach-Object { __cg_line $_ };"
+    "if($global:LASTEXITCODE){exit $global:LASTEXITCODE}"
+) % (OEM_CP or 950)
+
+
+def decode_shell_line(b):
+    """Shell 模式的一行輸出：UTF-8 優先，不是合法 UTF-8 就用系統代碼頁"""
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError:
+        return b.decode(OEM_ENC, "replace")
+
+
+# ---------- Claude 模式的斜線指令 ----------
+# `claude -p` 本身就支援大部分斜線指令 (/context、/cost、/usage、/model、/mcp、skills…)，直接當 prompt 送出即可；
+# 但 /plugin、/help 這類「互動式畫面」在 -p 會回 "isn't available in this environment"，
+# 這裡改成執行對應的 CLI 子指令 (例如 /plugin install x → claude plugin install x)，輸出直接顯示在畫面上。
+SLASH_CLI = {
+    "plugin": ["plugin"], "plugins": ["plugin"],
+    "marketplace": ["plugin", "marketplace"],
+    "mcp": ["mcp"],          # 只有帶參數時 (例如 /mcp list) 才轉成 CLI；單獨 /mcp 交給 -p 顯示摘要
+    "doctor": ["doctor"],
+    "update": ["update"], "upgrade": ["update"],
+}
+SLASH_HELP = """Claude 模式可以直接輸入斜線指令：
+
+▸ 直接交給 claude -p 執行 (不呼叫模型、不花費額度)
+  /context  /cost  /usage  /model  /mcp  /compact  以及你的 skills 與自訂指令
+
+▸ 改用 Claude CLI 執行 (互動式畫面在這裡無法使用)
+  /plugin                          列出已安裝的 plugin
+  /plugin install <名稱@marketplace>  安裝 (例如 /plugin install frontend-design@claude-plugins-official)
+  /plugin uninstall | enable | disable <id>
+  /plugin marketplace list | add <來源> | update
+  /mcp list | get <名稱> | add … | remove <名稱>
+  /doctor   /update
+
+需要安裝前確認指令的 plugin，CLI 會顯示要執行的指令；確認後可加上
+  --accept-command <sha256>  再執行一次，或改用右側 🧩 Plugin 面板的「同意」按鈕。
+"""
+
+
+def split_args(s):
+    """切開參數 (支援引號，不把 Windows 路徑的反斜線當跳脫字元)"""
+    import shlex
+    return [a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" else a
+            for a in shlex.split(s, posix=False)]
+
+
+def slash_command(message):
+    """回傳 ("help", None) / ("cli", [args]) / ("error", 訊息) / (None, None)=交給 claude -p"""
+    m = re.match(r"^/([A-Za-z][\w:-]*)(?:\s+(.*))?$", message.strip(), re.S)
+    if not m:
+        return None, None
+    name, rest = m.group(1).lower(), (m.group(2) or "").strip()
+    if name == "help":
+        return "help", None
+    if name not in SLASH_CLI or (name == "mcp" and not rest):
+        return None, None
+    try:
+        args = split_args(rest)
+    except ValueError as e:
+        return "error", "參數格式錯誤：%s" % e
+    if name in ("plugin", "plugins") and not args:
+        args = ["list"]
+    return "cli", SLASH_CLI[name] + args
 
 
 def kill_tree(proc):
@@ -288,7 +622,12 @@ def kill_tree(proc):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            creationflags=NO_WINDOW)
         else:
-            proc.kill()
+            # Linux / Docker：子行程是用 start_new_session 開的獨立行程群組，整組結束才不會留下 bash 底下的程式
+            import signal
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                proc.kill()
     except Exception:
         pass
 
@@ -297,8 +636,26 @@ class ClientGone(Exception):
     pass
 
 
+# 瀏覽器在回應寫完前就斷線 (重整頁面、關分頁、fetch 被取消) 時會丟出的例外。
+# 例如 /api/usage 要等 claude 約 3 秒，這段期間重整頁面，寫回應時就會遇到 WinError 10053。
+CLIENT_GONE = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, ClientGone)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ClaudeGUI/1.0"
+
+    def handle_one_request(self):
+        # 對方已經離開，回應沒人收，直接結束這個連線；不要讓 socketserver 印出整段 traceback
+        try:
+            super().handle_one_request()
+        except CLIENT_GONE:
+            self.close_connection = True
+
+    def finish(self):
+        try:
+            super().finish()
+        except CLIENT_GONE:
+            pass
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
@@ -378,6 +735,14 @@ class Handler(BaseHTTPRequestHandler):
             force = parse_qs(urlparse(self.path).query).get("refresh") == ["1"]
             data = claude_usage(force)
             return self._json(502 if "error" in data else 200, data)
+        if path == "/api/plugins/search":
+            qs = parse_qs(urlparse(self.path).query)
+            q = (qs.get("q") or [""])[0]
+            if not q.strip():
+                return self._json(400, {"error": "請輸入要搜尋的 plugin 名稱"})
+            return self._json(200, plugin_search(q[:100], refresh=qs.get("refresh") == ["1"]))
+        if path == "/api/plugins/installed":
+            return self._json(200, plugin_list())
         if path.startswith("/api/chats/"):
             data = read_chat(path[len("/api/chats/"):])
             if data is None:
@@ -414,7 +779,26 @@ class Handler(BaseHTTPRequestHandler):
                 kill_tree(proc)
             return self._json(200, {"ok": bool(proc)})
         if path == "/api/chat":
+            self._tmp_files = []
             return self.chat(body)
+        m = re.match(r"^/api/chats/([A-Za-z0-9_-]{1,64})/meta$", path)
+        if m:   # 修改對話名稱與描述 (skill)
+            title = str(body.get("title") or "").strip()[:MAX_TITLE]
+            desc = str(body.get("description") or "").strip()[:MAX_DESC]
+            try:
+                chat = update_chat_meta(m.group(1), title, desc)
+            except OSError as e:
+                return self._json(500, {"error": "寫入失敗: %s" % e})
+            if chat is None:
+                return self._json(400, {"error": "chat id 不合法"})
+            return self._json(200, {"ok": True, "title": title, "description": desc})
+        if path == "/api/plugins/install":
+            # 需要使用者同意時回 200 + needs_consent，讓前端顯示指令與「同意 / 不同意」
+            res = plugin_install(str(body.get("id") or ""), str(body.get("accept") or ""))
+            return self._json(200 if res["ok"] or res.get("needs_consent") else 400, res)
+        if path in ("/api/plugins/uninstall", "/api/plugins/enable", "/api/plugins/disable"):
+            res = plugin_action(str(body.get("id") or ""), path.rsplit("/", 1)[1])
+            return self._json(200 if res["ok"] else 400, res)
         self._json(404, {"error": "not found"})
 
     def do_PUT(self):   # 儲存一則對話: PUT /api/chats/<id>
@@ -494,15 +878,34 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
             env.pop(k, None)  # 避免被判定為巢狀 session
 
-        if mode == "shell":
+        raw_output = mode == "shell"   # True：直接串流程式輸出 (不是 claude 的 stream-json)
+        shell_decode = False           # True：Windows Shell 模式，輸出要逐行判斷編碼 (見 PS_WRAP)
+        notice = ""                    # 在輸出最前面顯示的文字
+        slash, slash_val = slash_command(message) if mode == "claude" and CLAUDE else (None, None)
+        if slash == "error":
+            return self._json(400, {"error": slash_val})
+
+        if slash in ("help", "cli"):
+            raw_output = True
+            stdin_data = None
+            if slash == "help":
+                cmd, notice = None, SLASH_HELP
+            else:
+                cmd = [CLAUDE] + slash_val
+                notice = "$ claude %s\n" % " ".join('"%s"' % a if (" " in a or not a) else a for a in slash_val)
+                if slash_val[:1] == ["plugin"] and slash_val[1:2] == ["list"] and len(slash_val) == 2:
+                    notice += "(其他用法請輸入 /help)\n"
+        elif mode == "shell":
             if not message:
                 return self._json(400, {"error": "Shell 模式需要輸入指令"})
             if IS_WIN:
-                prefix = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;"
+                prefix = ""
                 ps_list = lambda ps: "@(%s)" % ",".join("'%s'" % p.replace("'", "''") for p in ps)
                 if attachments:   # $IMAGES：圖片；$FILES：所有附件
                     prefix += "$IMAGES=%s;$FILES=%s;" % (ps_list(images), ps_list(attachments))
-                cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", prefix + message]
+                env["CG_SHELL_CMD"] = message   # 指令走環境變數，不必處理引號跳脫
+                cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", prefix + PS_WRAP]
+                shell_decode = True
             else:
                 cmd = ["bash", "-lc", message]
                 if attachments:
@@ -533,6 +936,11 @@ class Handler(BaseHTTPRequestHandler):
         stderr_buf = []
         try:
             self._sse({"type": "start", "run_id": run_id, "cwd": cwd})
+            if notice:
+                self._sse({"type": "output", "text": notice})
+            if raw_output and cmd is None:   # /help：只顯示說明，不用執行任何程式
+                self._sse({"type": "exit", "code": 0})
+                return
 
             if mode == "graph":
                 cfg = load_agents()
@@ -569,8 +977,8 @@ class Handler(BaseHTTPRequestHandler):
                 proc = subprocess.Popen(cmd, cwd=cwd, env=env, bufsize=0,
                                         stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
                                         stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT if mode == "shell" else subprocess.PIPE,
-                                        creationflags=NO_WINDOW)
+                                        stderr=subprocess.STDOUT if raw_output else subprocess.PIPE,
+                                        creationflags=NO_WINDOW, start_new_session=not IS_WIN)
             except Exception as e:
                 self._sse({"type": "stderr", "text": "啟動失敗: %s" % e})
                 self._sse({"type": "exit", "code": -1})
@@ -592,7 +1000,21 @@ class Handler(BaseHTTPRequestHandler):
                         stderr_buf.append(line.decode("utf-8", "replace"))
                 threading.Thread(target=drain, daemon=True).start()
 
-            if mode == "shell":
+            if raw_output and shell_decode:   # Windows Shell 模式：逐行判斷 UTF-8 / 系統代碼頁
+                pend = b""
+                while True:
+                    chunk = proc.stdout.read(4096)
+                    if not chunk:
+                        break
+                    pend += chunk
+                    cut = pend.rfind(b"\n") + 1
+                    if cut:
+                        lines, pend = pend[:cut], pend[cut:]
+                        self._sse({"type": "output",
+                                   "text": "".join(decode_shell_line(l) for l in lines.splitlines(True))})
+                if pend:
+                    self._sse({"type": "output", "text": decode_shell_line(pend)})
+            elif raw_output:
                 dec = codecs.getincrementaldecoder("utf-8")("replace")
                 while True:
                     chunk = proc.stdout.read(4096)
@@ -601,7 +1023,7 @@ class Handler(BaseHTTPRequestHandler):
                     text = dec.decode(chunk)
                     if text:
                         self._sse({"type": "output", "text": text})
-                if attachments:
+                if attachments and mode == "shell":
                     self._sse({"type": "output", "text": "\n(附件路徑在變數 $FILES 中，圖片另外在 $IMAGES)\n"})
             else:
                 for line in iter(proc.stdout.readline, b""):
@@ -628,6 +1050,12 @@ class Handler(BaseHTTPRequestHandler):
             for p in (proc, current):
                 if p is not None and p.poll() is None:
                     kill_tree(p)
+            for f in self._tmp_files:   # skill 暫存檔
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            self._tmp_files = []
 
     def claude_cmd(self, body, sid, agent=None):
         cmd = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose",
@@ -642,6 +1070,13 @@ class Handler(BaseHTTPRequestHandler):
             cmd += ["--resume", sid]
         for rule in (agent or {}).get("allowed_tools") or []:   # 這個 agent 專屬、不需確認就能用的工具
             cmd += ["--allowedTools", rule]
+        skill = str(body.get("skill") or "").strip()[:MAX_DESC]
+        if skill:   # 對話描述 → 附加系統提示 (寫成檔案，避免多行文字走命令列參數)
+            fd, path = tempfile.mkstemp(prefix="cg_skill_", suffix=".md")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(skill_prompt(str(body.get("skill_title") or "")[:MAX_TITLE], skill))
+            self._tmp_files.append(path)
+            cmd += ["--append-system-prompt-file", path]
         return cmd
 
     @staticmethod
@@ -669,7 +1104,7 @@ class Handler(BaseHTTPRequestHandler):
         out, cost = b"", None
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+                                    stderr=subprocess.PIPE, creationflags=NO_WINDOW, start_new_session=not IS_WIN)
             with RUNS_LOCK:
                 RUNS[run_id] = proc
             try:

@@ -1,0 +1,17 @@
+# 不要打包進映像檔：個人資料、密鑰、Windows 專用的執行環境
+.git/
+.env
+history/
+uploads/
+runtime/
+dist/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+gemini_key.txt
+openai_key.txt
+.claude/
+*.pptx
+start.bat
+pack.ps1
+setup_portable.ps1

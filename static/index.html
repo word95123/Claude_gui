@@ -32,6 +32,27 @@ button,input,select,textarea{font:inherit;color:inherit}
 .ci .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ci .x{opacity:0;border:0;background:none;cursor:pointer;color:var(--muted)}
 .ci:hover .x{opacity:1}
+.ci .e{opacity:0;border:0;background:none;cursor:pointer;color:var(--muted);font-size:13px;padding:0 2px}
+.ci:hover .e,.ci.on .e{opacity:1}
+.ci .e:hover,.ci .x:hover{color:var(--accent)}
+.ci .sk{font-size:11px;color:var(--accent)}
+/* 對話設定彈窗 */
+#metaDlg{border:1px solid var(--border);border-radius:14px;background:var(--panel);color:var(--text);padding:0;width:min(560px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#metaDlg::backdrop{background:rgba(0,0,0,.45)}
+#metaDlg form{display:flex;flex-direction:column;gap:10px;padding:18px 20px}
+#metaDlg h3{margin:0 0 2px;font-size:16px}
+#metaDlg label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:5px}
+#metaDlg input,#metaDlg textarea{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:14px}
+#metaDlg textarea{min-height:180px;resize:vertical;line-height:1.5}
+#metaDlg input:focus,#metaDlg textarea:focus{outline:0;border-color:var(--accent)}
+#metaDlg .hint2{font-size:12px;color:var(--muted);line-height:1.5}
+#metaDlg .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+#metaDlg .btns button{border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--text)}
+#metaDlg .btns .pri{background:var(--accent);border-color:var(--accent);color:#fff}
+#metaDlg .cnt{font-size:11px;color:var(--muted);text-align:right}
+.skillbar{max-width:820px;margin:0 auto 8px;font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;cursor:pointer}
+.skillbar b{color:var(--accent);font-weight:600}
+.skillbar span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ci .b,.route .b{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px}
 /* main */
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -101,6 +122,26 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .fchip{display:inline-flex;align-items:center;gap:6px;max-width:260px;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:10px;background:var(--tool);color:var(--text);text-decoration:none}
 .fchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fchip:hover{border-color:var(--accent)}
+/* Plugin 卡片 */
+.prow{display:flex;gap:6px;margin-top:8px}
+.prow input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:5px 8px;font-size:13px;color:var(--text)}
+.pbtn{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+.pbtn:disabled{opacity:.5;cursor:default}
+.pbtn.ghost{background:transparent;color:var(--muted);border-color:var(--border)}
+.pitem{border-top:1px solid var(--border);padding:8px 0 6px;margin-top:6px}
+.pitem .ph{display:flex;align-items:center;gap:6px}
+.pitem .pn{flex:1;font-weight:600;font-size:13px;word-break:break-all}
+.pitem .pm{font-size:11px;color:var(--muted)}
+.pitem .pd{font-size:12px;color:var(--muted);margin-top:3px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ptab{border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;padding:1px 9px;font-size:11px;cursor:pointer}
+.ptab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.pacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.pbtn.danger{background:transparent;color:var(--err);border-color:var(--err)}
+.ptag{font-size:10px;border:1px solid var(--border);border-radius:4px;padding:0 4px;color:var(--muted)}
+.ptag.on{color:#3a9a5b;border-color:#3a9a5b}
+.consent{margin-top:8px;border:1px solid #d4a017;border-radius:8px;padding:8px;font-size:12px;background:var(--panel)}
+.consent code{display:block;white-space:pre-wrap;word-break:break-all;margin:6px 0;padding:6px;background:var(--code);border-radius:6px;font-size:11px}
+.pitem pre{white-space:pre-wrap;font-size:11px;background:var(--code);border:1px solid var(--border);border-radius:8px;padding:6px;margin:6px 0 0;max-height:160px;overflow:auto}
 #srvWarn{padding:8px 14px;font-size:13px;color:var(--err);background:var(--tool);border-bottom:1px solid var(--err)}
 #srvWarn[hidden]{display:none}
 .pi button{position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer;font-size:12px;line-height:20px;padding:0}
@@ -198,7 +239,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     <div id="top">
       <button class="ib" id="toggleSide" title="側欄">☰</button>
       <div class="field">模式
-        <select id="mode"><option value="claude">Claude</option><option value="graph">圖形模式 (多 agent)</option><option value="shell">Shell 指令</option></select>
+        <select id="mode"><option value="claude">Claude-cli</option><option value="graph">圖形模式 (多 agent)</option><option value="shell">Shell 指令</option></select>
       </div>
       <div class="field" id="pmField">權限
         <select id="pm">
@@ -222,6 +263,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     <div id="srvWarn" hidden></div>
     <div id="scroll"><div id="msgs"></div></div>
     <div id="composer">
+      <div class="skillbar" id="skillBar" hidden><b></b><span></span></div>
       <div id="box">
         <div id="pending"></div>
         <textarea id="input" rows="1" placeholder="輸入訊息，或貼上 / 拖曳圖片、檔案…"></textarea>
@@ -255,9 +297,33 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <div id="usageLimits"></div>
       <details id="usageMore" hidden><summary>完整內容</summary><pre></pre></details>
     </div>
+    <div class="tcard" id="pluginCard">
+      <div class="trow"><span>🧩</span><span class="tt">Plugin</span>
+        <button class="ptab on" data-tab="search">搜尋</button><button class="ptab" data-tab="installed">已安裝</button></div>
+      <div class="tdesc">輸入名稱搜尋 marketplace，再按「安裝」，效果等同 <code>/plugin install 名稱@marketplace</code></div>
+      <form id="plugForm" class="prow">
+        <input id="plugQ" placeholder="例如 frontend-design" spellcheck="false" autocomplete="off">
+        <button class="pbtn" id="plugGo">搜尋</button>
+      </form>
+      <label class="tdesc" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="plugRefresh">先從網路更新 marketplace 目錄（較慢）</label>
+      <div class="tdesc" id="plugStatus"></div>
+      <div id="plugList"></div>
+    </div>
   </aside>
 </div>
 <div id="lightbox"><img></div>
+<dialog id="metaDlg">
+  <form method="dialog">
+    <h3>對話設定</h3>
+    <label>名稱<input id="metaTitle" maxlength="100" placeholder="例如：週報產生器" autocomplete="off"></label>
+    <label>描述（這個對話的 skill）
+      <textarea id="metaDesc" maxlength="20000" placeholder="例如：&#10;你負責把我貼上的工作紀錄整理成週報。&#10;1. 依專案分類&#10;2. 每項寫完成事項、進度、風險&#10;3. 最後列出下週計畫&#10;輸出用繁體中文、Markdown 表格。"></textarea>
+    </label>
+    <div class="cnt" id="metaCnt"></div>
+    <div class="hint2">有描述時，這個對話的每一則訊息都會附上它當作系統提示，Claude 會依照描述的目的、步驟與格式執行（Claude-cli 與圖形模式有效）。留空就是一般對話。</div>
+    <div class="btns"><button type="button" onclick="this.closest('dialog').close('cancel')">取消</button><button value="save" class="pri">儲存</button></div>
+  </form>
+</dialog>
 <script>
 const $ = s => document.querySelector(s);
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
@@ -469,16 +535,51 @@ function renderChat(){
   } else if (!c || !c.messages.length){
     box.innerHTML = `<div class="empty"><h1>今天想做什麼？</h1><div>文字或圖片會送到這台電腦的 command line 執行<br>工作目錄：${esc(settings.cwd||'')}</div><div class="topics">${TOPICS.map(t => `<button class="topic" data-topic="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
   } else c.messages.forEach(m => { const e = msgEl(m); m._el = e; box.appendChild(e); });
-  renderList(); scrollDown(true); graphFromChat();
+  renderSkillBar(); renderList(); scrollDown(true); graphFromChat();
 }
+// 輸入框上方顯示目前對話的 skill，點一下可以修改
+function renderSkillBar(){
+  const c = cur(), bar = $('#skillBar');
+  bar.hidden = !(c && c.description);
+  if (!bar.hidden){
+    bar.querySelector('b').textContent = '⚡ ' + (c.title || '未命名');
+    bar.querySelector('span').textContent = c.description.replace(/\s+/g, ' ');
+    bar.title = '這個對話依照以下描述執行（點一下修改）：\n\n' + c.description;
+  }
+}
+
+// ---------- 對話名稱與描述 (skill) ----------
+function editChatMeta(c){
+  const dlg = $('#metaDlg'), t = $('#metaTitle'), d = $('#metaDesc'), cnt = $('#metaCnt');
+  t.value = c.title || ''; d.value = c.description || '';
+  const count = () => cnt.textContent = d.value.length ? `${d.value.length} / 20000 字` : '';
+  d.oninput = count; count();
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== 'save') return;
+    const title = t.value.trim(), description = d.value.trim();
+    if (title === (c.title || '') && description === (c.description || '')) return;
+    try {
+      await apiJson(`/api/chats/${c.id}/meta`, {method: 'POST', body: JSON.stringify({title, description})});
+    } catch(e){ alert('儲存失敗: ' + e.message); return; }
+    // 也更新記憶體中的物件，之後整份存檔 (PUT) 才不會把新的名稱/描述蓋回去
+    Object.assign(c, {title, description});
+    if (!store.chats.includes(c)) store.chats.unshift(c);
+    renderList(); renderSkillBar();
+  };
+  dlg.returnValue = '';
+  dlg.showModal(); t.focus();
+}
+$('#skillBar').onclick = () => { const c = cur(); if (c) editChatMeta(c); };
 function renderList(){
   const l = $('#chatList'); l.innerHTML = '';
   store.chats.sort((a, b) => (b.updated || 0) - (a.updated || 0));
   store.chats.forEach(c => {
     const d = document.createElement('div');
     d.className = 'ci' + (c.id === store.current ? ' on' : '');
-    d.innerHTML = `<span class="t">${esc(c.title||'新對話')}</span>${c.mode==='shell'?'<span class="b">sh</span>':c.mode==='graph'?'<span class="b">🕸</span>':''}<button class="x" title="刪除">✕</button>`;
+    d.innerHTML = `${c.description?'<span class="sk" title="這個對話有設定 skill">⚡</span>':''}<span class="t">${esc(c.title||'新對話')}</span>${c.mode==='shell'?'<span class="b">sh</span>':c.mode==='graph'?'<span class="b">🕸</span>':''}<button class="e" title="修改名稱與描述">✎</button><button class="x" title="刪除">✕</button>`;
+    if (c.description) d.title = c.description.slice(0, 300);
     d.onclick = async e => {
+      if (e.target.classList.contains('e')){ editChatMeta(c); return; }
       if (e.target.classList.contains('x')){
         if (running?.chatId === c.id){ alert('這個對話正在執行中，請先停止'); return; }
         if (!confirm(`刪除對話「${c.title || '新對話'}」？`)) return;
@@ -513,7 +614,7 @@ function applySettings(){
   const mode = $('#mode').value, sh = mode === 'shell', gr = mode === 'graph';
   $('#pmField').style.display = $('#modelField').style.display = sh ? 'none' : '';
   const ta = gr ? agentById(gTarget()) : null;   // 圖形模式下直接對話的 agent (沒有 = 自動分派)
-  $('#modeChip').textContent = sh ? '⌨ Shell' : gr ? (ta ? `🕸 → ${ta.icon || ''} ${ta.name}` : '🕸 自動分派') : '✦ Claude';
+  $('#modeChip').textContent = sh ? '⌨ Shell' : gr ? (ta ? `🕸 → ${ta.icon || ''} ${ta.name}` : '🕸 自動分派') : '✦ Claude-cli';
   $('#modeChip').className = 'modechip' + (sh ? ' shell' : gr ? ' graph' : '');
   $('#input').placeholder = sh ? '輸入 PowerShell 指令…'
     : gr ? (ta ? `直接對 ${ta.icon || ''} ${ta.name} 說…` : '輸入訊息，主要 agent 會分派給適合的 agent…')
@@ -568,7 +669,7 @@ async function loadUsage(force){
       el.querySelector('b').textContent = l.percent + '%';
       const bar = el.querySelector('i');
       bar.style.width = p + '%'; bar.className = p >= 90 ? 'full' : p >= 70 ? 'warn' : '';
-      el.querySelector('.tdesc').textContent = l.resets ? '重置：' + l.resets : '';
+      el.querySelector('.tdesc').textContent = [l.detail, l.resets ? '重置：' + l.resets : ''].filter(Boolean).join(' · ');
       box.appendChild(el);
     }
     $('#usageMore').hidden = !d.text;
@@ -580,6 +681,123 @@ async function loadUsage(force){
   } finally { usageBusy = false; btn.disabled = false; }
 }
 $('#usageRefresh').onclick = () => loadUsage(true);
+
+// ---------- Plugin ----------
+// 搜尋：GET /api/plugins/search?q=  (伺服器讀取 Claude Code 的 marketplace 目錄)
+// 已安裝：GET /api/plugins/installed
+// 安裝：POST /api/plugins/install {id, accept?}  (claude plugin install <id> [--accept-command sha256])
+// 管理：POST /api/plugins/{uninstall|enable|disable} {id}
+$('#plugForm').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('#plugQ').value.trim(), st = $('#plugStatus'), list = $('#plugList'), btn = $('#plugGo');
+  if (!q) return;
+  const refresh = $('#plugRefresh').checked;
+  btn.disabled = true; list.innerHTML = '';
+  st.textContent = refresh ? '從網路更新 marketplace 並搜尋中…' : '搜尋中…';
+  try {
+    const d = await apiJson('/api/plugins/search?q=' + encodeURIComponent(q) + (refresh ? '&refresh=1' : ''));
+    st.textContent = (d.note ? d.note + ' · ' : '') + (d.results.length
+      ? `在 ${d.total} 個 plugin 中找到 ${d.results.length} 個` : `在 ${d.total} 個 plugin 中找不到「${q}」，可勾選從網路更新後再試`);
+    for (const p of d.results) list.appendChild(pluginItem(p));
+  } catch(err){ st.textContent = '⚠ 搜尋失敗：' + err.message; }
+  finally { btn.disabled = false; }
+};
+// 分頁：搜尋 / 已安裝
+document.querySelectorAll('.ptab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.ptab').forEach(x => x.classList.toggle('on', x === t));
+  const inst = t.dataset.tab === 'installed';
+  $('#plugForm').style.display = $('#plugRefresh').parentElement.style.display = inst ? 'none' : '';
+  $('#pluginCard > .tdesc').textContent = inst ? '已安裝的 plugin：可停用、啟用或解除安裝' : '';
+  if (!inst) $('#pluginCard > .tdesc').innerHTML = '輸入名稱搜尋 marketplace，再按「安裝」，效果等同 <code>/plugin install 名稱@marketplace</code>';
+  $('#plugList').innerHTML = ''; $('#plugStatus').textContent = '';
+  if (inst) loadInstalledPlugins();
+});
+async function loadInstalledPlugins(){
+  const st = $('#plugStatus'), list = $('#plugList');
+  st.textContent = '讀取中…'; list.innerHTML = '';
+  try {
+    const d = await apiJson('/api/plugins/installed');
+    st.textContent = d.results.length ? `共 ${d.results.length} 個，啟用 ${d.results.filter(p => p.enabled).length} 個` : '還沒有安裝任何 plugin';
+    for (const p of d.results) list.appendChild(pluginItem(p));
+  } catch(err){ st.textContent = '⚠ 讀取失敗：' + err.message; }
+}
+async function pluginCall(action, body){
+  const r = await fetch('/api/plugins/' + action, {method: 'POST', headers: H, body: JSON.stringify(body)});
+  return r.json().catch(() => ({ok: false, error: 'HTTP ' + r.status}));
+}
+// 一個 plugin 的卡片。p: {id, name, marketplace, description, installed, enabled, needs_command, ...}
+function pluginItem(p){
+  const el = document.createElement('div'); el.className = 'pitem'; el.title = p.id;
+  el.innerHTML = `<div class="ph"><span class="pn"></span><span class="ptag"></span></div>
+    <div class="pm"></div><div class="pd"></div><div class="pacts"></div>`;
+  el.querySelector('.pn').textContent = p.name;
+  el.querySelector('.pm').textContent = '@' + p.marketplace + (p.author ? ' · ' + p.author : '') + (p.category ? ' · ' + p.category : '')
+    + (p.needs_command && !p.installed ? ' · ⚠ 安裝時需執行指令' : '');
+  el.querySelector('.pd').textContent = p.description;
+  const log = text => {
+    let out = el.querySelector('pre');
+    if (!out){ out = document.createElement('pre'); el.appendChild(out); }
+    out.textContent = text;
+  };
+  const busy = on => el.querySelectorAll('.pacts button, .consent button').forEach(b => b.disabled = on);
+  const render = () => {   // 依目前狀態重畫標籤與按鈕
+    const tag = el.querySelector('.ptag');
+    tag.textContent = !p.installed ? '' : p.enabled ? '啟用中' : '已停用';
+    tag.className = 'ptag' + (p.enabled ? ' on' : ''); tag.style.display = p.installed ? '' : 'none';
+    const acts = el.querySelector('.pacts'); acts.innerHTML = '';
+    const add = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'pbtn ' + cls; b.textContent = label; b.onclick = fn; acts.appendChild(b); };
+    if (!p.installed) add('安裝', '', () => install(''));
+    else {
+      if (p.enabled) add('停用', 'ghost', () => act('disable', '停用'));
+      else add('啟用', '', () => act('enable', '啟用'));
+      add('解除安裝', 'danger', () => {
+        if (confirm(`確定要解除安裝「${p.id}」？`)) act('uninstall', '解除安裝');
+      });
+    }
+  };
+  async function act(action, label){
+    busy(true); log(`$ claude plugin ${action} ${p.id}\n${label}中…`);
+    try {
+      const j = await pluginCall(action, {id: p.id});
+      log(`$ claude plugin ${action} ${p.id}\n` + (j.ok ? '✓ ' : '⚠ ') + (j.message || j.error || j.output || ''));
+      if (j.ok) Object.assign(p, {installed: !!j.installed, enabled: !!j.enabled});
+    } catch(err){ log('⚠ ' + err.message); }
+    busy(false); render();
+  }
+  // 安裝：accept 為空 → 一般安裝；需要同意時伺服器回 consent，顯示指令讓使用者決定
+  async function install(accept){
+    if (!accept && !confirm(`安裝 plugin「${p.id}」？\n\nplugin 可能包含會在這台電腦上執行的指令 (hooks、MCP server)，請只安裝信任的來源。\n安裝範圍：使用者 (所有專案)`)) return;
+    el.querySelector('.consent')?.remove();
+    busy(true); log(`$ claude plugin install ${p.id}` + (accept ? ' --accept-command ' + accept.slice(0, 12) + '…' : '') + '\n安裝中…');
+    try {
+      const j = await pluginCall('install', {id: p.id, accept});
+      if (j.ok){
+        Object.assign(p, {installed: true, enabled: true});
+        log(`$ claude plugin install ${p.id}\n✓ ${j.message || '安裝完成'}\n下一則訊息就會載入這個 plugin`);
+      } else if (j.needs_consent && j.consent){
+        log(`$ claude plugin install ${p.id}\n⏸ 這個 plugin 需要在這台電腦上執行指令才能安裝，請檢視後決定`);
+        showConsent(j.consent);
+      } else {
+        log(`$ claude plugin install ${p.id}\n⚠ ` + (j.message || j.error || j.output || '安裝失敗'));
+        if (j.consent && !j.consent_blocked) showConsent(j.consent);   // 指令變了 → 顯示新的指令重新決定
+      }
+    } catch(err){ log('⚠ ' + err.message); }
+    busy(false); render();
+  }
+  function showConsent(c){
+    const box = document.createElement('div'); box.className = 'consent';
+    box.innerHTML = `<b>⚠ 安裝前需要你的同意</b><div>marketplace 要求在這台電腦執行以下指令來取得 plugin：</div><code></code>
+      <div class="tdesc"></div><div class="pacts"><button class="pbtn danger">不同意</button><button class="pbtn">同意並安裝</button></div>`;
+    box.querySelector('code').textContent = c.command;
+    box.querySelector('.tdesc').textContent = (c.mode ? `模式：${c.mode} · ` : '') + '只會同意這一個指令 (sha256 ' + c.sha256.slice(0, 12) + '…)，指令若有變更會再次詢問';
+    const [no, yes] = box.querySelectorAll('button');
+    no.onclick = () => { box.remove(); log(`$ claude plugin install ${p.id}\n✕ 已拒絕，沒有執行任何指令`); };
+    yes.onclick = () => install(c.sha256);
+    el.appendChild(box);
+  }
+  render();
+  return el;
+}
 
 async function loadAgents(){
   try { AGENTS = await apiJson('/api/agents'); }
@@ -786,6 +1004,7 @@ async function send(){
     const res = await fetch('/api/chat', {method:'POST', headers:H, signal: ctrl.signal, body: JSON.stringify({
       run_id: runId, mode, message: text, files: imgs.map(i => i.file),
       session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
+      skill: c.description || '', skill_title: c.title || '',
       permission_mode: settings.pm || 'default', model: settings.model || '', cwd: settings.cwd || ''
     })});
     if (!res.ok || !res.body){
@@ -927,7 +1146,7 @@ $('#lightbox').onclick = () => $('#lightbox').style.display = 'none';
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 2;
+    const SERVER_API = 7;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';
