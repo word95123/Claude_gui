@@ -27,6 +27,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+if BASE not in sys.path:   # 可攜版 (embeddable) Python 不會自動把程式所在目錄加進來
+    sys.path.insert(0, BASE)
+import openai_codex  # noqa: E402
+import providers  # noqa: E402
+
 STATIC = os.path.join(BASE, "static")
 UPLOADS = os.path.join(BASE, "uploads")
 HISTORY = os.path.join(BASE, "history")   # 對話紀錄: history/<chat_id>.json
@@ -135,9 +140,36 @@ def extract_text(path):
         f.write(text.strip() + "\n")
     return out, None
 
-RUNS = {}            # run_id -> Popen
+RUNS = {}            # run_id -> Popen / providers.ApiRun / RunGroup
 RUNS_LOCK = threading.Lock()
-STOPPED = set()      # 使用者按了停止的 run_id (圖形模式在兩個階段之間會檢查)
+MAX_AGENTS = 4       # 圖形模式一則訊息最多同時分派給幾個 agent
+
+
+class RunGroup:
+    """一次執行底下的所有子行程 / API 串流 (圖形模式可能同時有好幾個)，按停止時一起結束"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = []
+        self.stopped = False
+
+    def add(self, run):
+        with self.lock:
+            self.items.append(run)
+            stopped = self.stopped
+        if stopped:   # 啟動的同時使用者按了停止
+            kill_tree(run)
+
+    def poll(self):
+        return 0 if self.stopped else None
+
+    def kill(self):
+        with self.lock:
+            self.stopped = True
+            items = list(self.items)
+        for run in items:
+            kill_tree(run)
+
 
 # ---------- 圖形模式 (多 agent) ----------
 AGENTS_FILE = os.path.join(BASE, "agents.json")   # 每次請求都重新讀取，改完不用重開
@@ -145,20 +177,27 @@ AGENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 FALLBACK_AGENTS = {
     "router": {"name": "主要 agent", "model": ""},
     "agents": [{"id": "general", "name": "一般助理", "icon": "💬",
-                "description": "任何問題", "instructions": "你是一般助理。"}],
+                "description": "任何問題", "instructions": "你是一般助理。", "provider": "claude"}],
 }
-ROUTER_PROMPT = """你是「主要 agent」(路由器)。你的唯一工作是判斷下面這則使用者訊息最適合交給哪一個 agent 處理，不要回答訊息本身，也不要使用任何工具。
+ROUTER_PROMPT = """你是「主要 agent」(路由器)。你的唯一工作是判斷下面這則使用者訊息要交給哪些 agent 處理，不要回答訊息本身，也不要使用任何工具。
 
 可用的 agent：
 {agents}
 
-只輸出一個 JSON 物件，不要有任何其他文字或 markdown：
-{{"agent": "<agent id>", "reason": "<為什麼選它，一句話>", "task": "<給該 agent 的交辦說明，一到兩句>"}}
+規則：
+- 預設只選一個最適合的 agent。
+- 只有這些情況才選多個 (最多 {limit} 個)：使用者明確要求多個 agent / 模型一起回答或互相比較，或訊息包含彼此獨立、適合同時處理的工作。
+- 使用者點名的每一個 agent / 模型都要各列一項，不能漏掉。使用者說「Claude」而沒有指定哪個 agent 時，指的是 {claude}。
+- 被選中的 agent 會同時執行，看不到彼此的結果。有先後順序的工作請只交給一個 agent，也不要讓兩個 agent 同時修改檔案。
+
+只輸出一個 JSON 物件，不要有任何其他文字或 markdown。先寫 reason，agents 必須跟 reason 的結論一致：
+{{"reason": "<要交給哪些 agent、為什麼，一句話>", "agents": [{{"agent": "<agent id>", "task": "<給該 agent 的交辦說明，一到兩句>"}}]}}
 
 使用者訊息：
 <<<
 {message}
 >>>{images}"""
+GEMINI_AGENT_MODEL = "gemini-3.5-flash-lite"   # agents.json 沒有指定 model 時使用
 
 
 def load_agents():
@@ -175,6 +214,19 @@ def load_agents():
             tools = a.get("allowed_tools")
             a["allowed_tools"] = [t.replace("{BASE}", base) for t in tools if isinstance(t, str) and t.strip()] \
                 if isinstance(tools, list) else []
+            a["provider"] = a.get("provider") if a.get("provider") in ("gemini", "openai") else "claude"
+            a.pop("unavailable", None)
+            if a["provider"] == "gemini":
+                if not providers.MODEL_NAME.match(str(a.get("model") or "")):
+                    a["model"] = GEMINI_AGENT_MODEL
+                if not providers.key_info()[0]:
+                    a["unavailable"] = "尚未設定 key"   # 主要 agent 不會分派給它，圖上也會顯示
+            elif a["provider"] == "openai":
+                a["auth"] = openai_codex.mode()
+                if not openai_codex.MODEL_NAME.match(str(a.get("model") or "")):
+                    a["model"] = ""   # Codex 的預設模型
+                if openai_codex.problem():
+                    a["unavailable"] = openai_codex.problem()
         if agents:
             return {"router": data.get("router") or {}, "agents": agents}
     except (OSError, ValueError) as e:
@@ -208,7 +260,7 @@ def load_token():
 
 
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 10
+API_VERSION = 13
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -705,6 +757,8 @@ def slash_command(message):
 def kill_tree(proc):
     if proc.poll() is not None:
         return
+    if isinstance(proc, (providers.ApiRun, RunGroup)):   # 不是子行程，各自有結束的方法
+        return proc.kill()
     try:
         if IS_WIN:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
@@ -788,6 +842,47 @@ class Handler(BaseHTTPRequestHandler):
         self._json(403, {"error": "來源不被允許 (Host / Origin 檢查)"})
         return False
 
+    def _same_origin(self):
+        """擋掉其他網站從使用者瀏覽器送來的請求 (非瀏覽器的程式不會帶 Origin)"""
+        origin = self.headers.get("Origin")
+        return not origin or urlparse(origin).netloc == self.headers.get("Host")
+
+    def _is_local(self):
+        """ChatGPT 的授權是這台電腦的本機設定：只有本機瀏覽器可以修改，訂閱也只給本機使用"""
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _openai_status(self, force=False):
+        out = openai_codex.status(force)
+        out["local"] = self._is_local()
+        if not out["local"]:
+            out["login_url"] = ""
+        return out
+
+    def openai_setup(self, action, body):
+        if not self._same_origin() or not self._is_local():
+            return self._json(403, {"error": "ChatGPT 的授權只能在執行伺服器的這台電腦上設定"})
+        try:
+            if action == "key":
+                openai_codex.save_key(str(body.get("key") or ""))
+            elif action == "mode":
+                openai_codex.set_mode(body.get("mode"))
+            elif action == "login":
+                openai_codex.start_login()
+            else:
+                openai_codex.cancel_login()
+        except (openai_codex.CodexError, OSError) as e:
+            return self._json(400, {"error": str(e)})
+        return self._json(200, self._openai_status())
+
+    def _gemini_status(self):
+        source = providers.key_info()[1]   # 只回報有沒有設定，不把 key 傳回網頁
+        out = {"configured": bool(source), "source": source, "models": []}
+        try:
+            out["models"] = providers.list_models()
+        except providers.ProviderError as e:
+            out["error"] = str(e)
+        return out
+
     def _json(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -820,6 +915,7 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n).decode("utf-8") or "{}")
 
     def _sse_start(self):
+        self._sse_lock = threading.Lock()   # 圖形模式有多條執行緒同時寫
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -829,8 +925,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _sse(self, obj):
         try:
-            self.wfile.write(("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8"))
-            self.wfile.flush()
+            data = ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+            with self._sse_lock:
+                self.wfile.write(data)
+                self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             raise ClientGone()
 
@@ -855,6 +953,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/assistant":
             with ASSISTANT_LOCK:
                 return self._json(200, load_assistant())
+        if path == "/api/gemini":
+            return self._json(200, self._gemini_status())
+        if path == "/api/openai":   # ?refresh=1：重新檢查登入狀態
+            return self._json(200, self._openai_status(parse_qs(urlparse(self.path).query).get("refresh") == ["1"]))
         if path == "/api/usage":
             force = parse_qs(urlparse(self.path).query).get("refresh") == ["1"]
             data = claude_usage(force)
@@ -897,14 +999,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stop":
             with RUNS_LOCK:
                 proc = RUNS.get(body.get("run_id"))
-                if proc:
-                    STOPPED.add(body.get("run_id"))
             if proc:
                 kill_tree(proc)
             return self._json(200, {"ok": bool(proc)})
         if path == "/api/chat":
             self._tmp_files = []
             return self.chat(body)
+        if path in ("/api/openai/key", "/api/openai/mode", "/api/openai/login", "/api/openai/cancel"):
+            return self.openai_setup(path.rsplit("/", 1)[1], body)
+        if path == "/api/gemini/key":   # 設定 / 移除 (空字串) Gemini API key
+            if not self._same_origin():
+                return self._json(403, {"error": "不允許從其他網站設定 API key"})
+            try:
+                providers.save_key(str(body.get("key") or ""))
+            except (providers.ProviderError, OSError) as e:
+                return self._json(400, {"error": str(e)})
+            return self._json(200, self._gemini_status())
         m = re.match(r"^/api/chats/([A-Za-z0-9_-]{1,64})/meta$", path)
         if m:   # 修改對話名稱、描述 (skill)、工作目錄；只更新有送來的欄位
             meta = {k: str(body.get(k) or "").strip()[:n]
@@ -1032,6 +1142,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "工作目錄不存在: %s" % cwd})
         if not message and not attachments:
             return self._json(400, {"error": "沒有內容"})
+        if mode == "claude" and str(body.get("model") or "").startswith(providers.PREFIX):
+            return self.gemini_chat(run_id, body, message, attachments)
+        if mode == "claude" and str(body.get("model") or "").startswith(openai_codex.PREFIX):
+            return self.codex_chat(run_id, body, message, attachments, cwd)
 
         env = os.environ.copy()
         for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
@@ -1046,7 +1160,6 @@ class Handler(BaseHTTPRequestHandler):
 
         if slash in ("help", "cli"):
             raw_output = True
-            stdin_data = None
             if slash == "help":
                 cmd, notice = None, SLASH_HELP
             else:
@@ -1070,7 +1183,6 @@ class Handler(BaseHTTPRequestHandler):
                 if attachments:
                     env["IMAGES"] = os.pathsep.join(images)
                     env["FILES"] = os.pathsep.join(attachments)
-            stdin_data = None
         else:
             if not CLAUDE:
                 return self._json(500, {"error": "找不到 claude 指令，請確認已安裝 Claude Code 並在 PATH 中"})
@@ -1085,8 +1197,9 @@ class Handler(BaseHTTPRequestHandler):
                                               if os.path.isfile(tp) else ""))
                 prompt += ("\n\n[使用者附上了以下檔案，請依檔案類型讀取內容 (文字檔、PDF 可用 Read 工具)]\n"
                            + "\n".join(lines))
-            # 圖形模式要等主要 agent 選好 agent 才知道要怎麼執行
-            cmd = None if mode == "graph" else self.claude_cmd(body, body.get("session_id"), assistant)
+            if mode == "graph":
+                return self.graph_chat(run_id, body, message, prompt, attachments, cwd, env)
+            cmd = self.claude_cmd(body, body.get("session_id"), assistant)
             if assistant:
                 # dontAsk：沒有預先同意的工具一律拒絕，不受使用者全域設定的權限模式影響
                 cmd += ["--allowedTools", ASSISTANT_WEATHER, "--tools", ASSISTANT_TOOLS, "--permission-mode", "dontAsk", "--no-session-persistence"]
@@ -1096,7 +1209,6 @@ class Handler(BaseHTTPRequestHandler):
         self.log_message("run %s [%s] cwd=%s", run_id[:8], mode, cwd)
         self._sse_start()
         proc = None
-        stderr_buf = []
         try:
             self._sse({"type": "start", "run_id": run_id, "cwd": cwd})
             if notice:
@@ -1105,43 +1217,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._sse({"type": "exit", "code": 0})
                 return
 
-            if mode == "graph":
-                cfg = load_agents()
-                direct = next((a for a in cfg["agents"] if a["id"] == body.get("target_agent")), None)
-                if direct:   # 使用者在圖上點了某個 agent → 直接交給它，不經過主要 agent
-                    pick = {"agent": direct, "reason": "使用者直接指定", "task": "使用者直接對你說話",
-                            "fallback": False, "cost": None, "duration_ms": 0}
-                else:
-                    self._sse({"type": "route_start", "router": cfg["router"].get("name") or "主要 agent"})
-                    pick = self.route(run_id, cfg, message, images, files, body, cwd, env)
-                    if pick is None:   # 判斷階段被停止
-                        self._sse({"type": "exit", "code": -1})
-                        return
-                    if "error" in pick:   # 主要 agent 執行失敗 (例如 Claude 登入失效)
-                        self._sse({"type": "route", "agent": "", "name": "", "icon": "", "reason": "", "task": "",
-                                   "fallback": False, "cost": None, "duration_ms": 0, "direct": False,
-                                   "failed": True})
-                        self._sse({"type": "stderr", "text": pick["error"]})
-                        self._sse({"type": "exit", "code": 1})
-                        return
-                agent = pick["agent"]
-                self._sse({"type": "route", "agent": agent["id"], "name": agent.get("name") or agent["id"],
-                           "icon": agent.get("icon") or "", "reason": pick["reason"], "task": pick["task"],
-                           "fallback": pick["fallback"], "cost": pick["cost"], "duration_ms": pick["duration_ms"],
-                           "usage": pick.get("usage"),
-                           "direct": bool(direct)})
-                if run_id in STOPPED:
-                    self._sse({"type": "exit", "code": -1})
-                    return
-                sessions = body.get("agent_sessions") if isinstance(body.get("agent_sessions"), dict) else {}
-                cmd = self.claude_cmd(body, sessions.get(agent["id"]), agent)
-                stdin_data = self.agent_prompt(agent, pick["task"], prompt).encode("utf-8")
+            if not raw_output:
+                group = RunGroup()
+                with RUNS_LOCK:
+                    RUNS[run_id] = group
+                code = self._claude_run(self._assistant_emit if assistant else self._sse, group, cmd, cwd, env, stdin_data)
+                self._sse({"type": "exit", "code": code})
+                return
 
             try:
                 proc = subprocess.Popen(cmd, cwd=cwd, env=env, bufsize=0,
-                                        stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT if raw_output else subprocess.PIPE,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT,
                                         creationflags=NO_WINDOW, start_new_session=not IS_WIN)
             except Exception as e:
                 self._sse({"type": "stderr", "text": "啟動失敗: %s" % e})
@@ -1150,21 +1237,7 @@ class Handler(BaseHTTPRequestHandler):
             with RUNS_LOCK:
                 RUNS[run_id] = proc
 
-            if stdin_data is not None:
-                def feed():
-                    try:
-                        proc.stdin.write(stdin_data)
-                        proc.stdin.close()
-                    except OSError:
-                        pass
-                threading.Thread(target=feed, daemon=True).start()
-            if proc.stderr:
-                def drain():
-                    for line in iter(proc.stderr.readline, b""):
-                        stderr_buf.append(line.decode("utf-8", "replace"))
-                threading.Thread(target=drain, daemon=True).start()
-
-            if raw_output and shell_decode:   # Windows Shell 模式：逐行判斷 UTF-8 / 系統代碼頁
+            if shell_decode:   # Windows Shell 模式：逐行判斷 UTF-8 / 系統代碼頁
                 pend = b""
                 while True:
                     chunk = proc.stdout.read(4096)
@@ -1178,7 +1251,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "text": "".join(decode_shell_line(l) for l in lines.splitlines(True))})
                 if pend:
                     self._sse({"type": "output", "text": decode_shell_line(pend)})
-            elif raw_output:
+            else:
                 dec = codecs.getincrementaldecoder("utf-8")("replace")
                 while True:
                     chunk = proc.stdout.read(4096)
@@ -1189,33 +1262,12 @@ class Handler(BaseHTTPRequestHandler):
                         self._sse({"type": "output", "text": text})
                 if attachments and mode == "shell":
                     self._sse({"type": "output", "text": "\n(附件路徑在變數 $FILES 中，圖片另外在 $IMAGES)\n"})
-            else:
-                for line in iter(proc.stdout.readline, b""):
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        obj = json.loads(line.decode("utf-8", "replace"))
-                    except ValueError:
-                        self._sse({"type": "stderr", "text": line.decode("utf-8", "replace")})
-                        continue
-                    if assistant and obj.get("type") == "result" and not obj.get("is_error") and obj.get("result"):
-                        try:   # 存下來，下次打開視窗可以直接看
-                            update_assistant(last={"at": int(time.time() * 1000), "text": obj["result"]})
-                        except OSError as e:
-                            self._sse({"type": "stderr", "text": "摘要儲存失敗: %s" % e})
-                    self._sse({"type": "claude", "data": obj})
-            code = proc.wait()
-            time.sleep(0.05)
-            if stderr_buf and code != 0:
-                self._sse({"type": "stderr", "text": "".join(stderr_buf)[-4000:]})
-            self._sse({"type": "exit", "code": code})
+            self._sse({"type": "exit", "code": proc.wait()})
         except ClientGone:
             pass
         finally:
             with RUNS_LOCK:
                 current = RUNS.pop(run_id, None)
-                STOPPED.discard(run_id)
             for p in (proc, current):
                 if p is not None and p.poll() is None:
                     kill_tree(p)
@@ -1225,6 +1277,284 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
             self._tmp_files = []
+
+    def _assistant_emit(self, ev):
+        """送出助理的事件；整理完成時先把摘要存下來，下次打開視窗可以直接看"""
+        obj = ev["data"] if ev["type"] == "claude" else {}
+        if obj.get("type") == "result" and not obj.get("is_error") and obj.get("result"):
+            try:
+                update_assistant(last={"at": int(time.time() * 1000), "text": obj["result"]})
+            except OSError as e:
+                self._sse({"type": "stderr", "text": "摘要儲存失敗: %s" % e})
+        self._sse(ev)
+
+    def codex_chat(self, run_id, body, message, attachments, cwd):
+        """ChatGPT：在工作目錄執行 Codex CLI，權限依照網頁上的選單"""
+        model = body["model"][len(openai_codex.PREFIX):]
+        if model and not openai_codex.MODEL_NAME.match(model):
+            return self._json(400, {"error": "GPT 模型名稱不合法"})
+        self.log_message("run %s [codex] model=%s cwd=%s", run_id[:8], model or "(預設)", cwd)
+        group = RunGroup()
+        with RUNS_LOCK:
+            RUNS[run_id] = group
+        try:
+            self._sse_start()
+            self._sse({"type": "start", "run_id": run_id, "cwd": cwd})
+            self._sse({"type": "exit", "code": self._codex_run(
+                self._sse, group, body, model, body.get("session_id"), message, attachments, cwd)})
+        except ClientGone:
+            pass
+        finally:
+            group.kill()
+            with RUNS_LOCK:
+                RUNS.pop(run_id, None)
+
+    def _codex_run(self, emit, group, body, model, session, prompt, attachments, cwd):
+        """執行一次 codex exec，用 emit 送出跟 claude 一樣的事件，回傳結束代碼"""
+        files = [p for p in attachments if not is_image(p)]
+        if files:
+            prompt += "\n\n[使用者附上了以下檔案，請讀取內容]\n" + "\n".join(
+                "- " + (text_path(p) if os.path.isfile(text_path(p)) else p) for p in files)
+        skill = str(body.get("skill") or "").strip()[:MAX_DESC]
+        if skill:
+            prompt = skill_prompt(str(body.get("skill_title") or "")[:MAX_TITLE], skill) + "\n\n[使用者訊息]\n" + prompt
+        try:
+            if openai_codex.mode() == "subscription" and not self._is_local():
+                raise openai_codex.CodexError("ChatGPT 訂閱只供這台電腦的使用者使用，其他裝置請改用 Claude 或 Gemini")
+            cmd, env = openai_codex.command(cwd, body.get("permission_mode"), model, session,
+                                            [p for p in attachments if is_image(p)])
+        except openai_codex.CodexError as e:
+            emit({"type": "stderr", "text": str(e)})
+            return 1
+        resumed = "resume" in cmd
+        if IS_WIN and not resumed:   # 續聊時 Codex 已經看過
+            prompt = openai_codex.UTF8_HINT + (prompt or "請看附件")
+        tr, errors = openai_codex.Translator(resumed), []
+
+        def on_event(ev):
+            if ev["type"] == "claude":
+                for out in tr.feed(ev["data"]):
+                    emit(out)
+            else:                       # codex 的 stderr 有很多無關的警告，失敗時才拿來當原因
+                errors.append(ev["text"])
+        code = self._claude_run(on_event, group, cmd, cwd, env, (prompt or "請看附件").encode("utf-8"))
+        if code == -1 or (code == 0 and tr.done):
+            return code
+        emit({"type": "stderr", "text": openai_codex.explain(tr.error or "\n".join(errors) or "結束代碼 %s" % code)})
+        return 1
+
+    def gemini_chat(self, run_id, body, message, attachments):
+        """Gemini 純聊天 (沒有工具)。輸出轉成跟 claude stream-json 一樣的事件，前端用同一套程式顯示"""
+        model = body["model"][len(providers.PREFIX):]
+        if not providers.MODEL_NAME.match(model):
+            return self._json(400, {"error": "Gemini 模型名稱不合法"})
+        skill = str(body.get("skill") or "").strip()[:MAX_DESC]
+        try:
+            messages = providers.build_messages(
+                self._history(body.get("history")), message, attachments,   # Gemini 不記得之前的對話，由前端附上
+                skill_prompt(str(body.get("skill_title") or "")[:MAX_TITLE], skill) if skill else "")
+        except (providers.ProviderError, OSError) as e:
+            return self._json(400, {"error": str(e)})
+
+        self.log_message("run %s [gemini] model=%s", run_id[:8], model)
+        run = providers.ApiRun()
+        with RUNS_LOCK:
+            RUNS[run_id] = run
+        try:
+            self._sse_start()
+            self._sse({"type": "start", "run_id": run_id})
+            self._sse({"type": "exit", "code": self._gemini_run(self._sse, run, model, messages)})
+        except CLIENT_GONE:
+            pass
+        finally:
+            run.kill()
+            with RUNS_LOCK:
+                RUNS.pop(run_id, None)
+
+    @staticmethod
+    def _gemini_run(emit, run, model, messages):
+        """執行一次 Gemini 串流，用 emit 送出事件，回傳結束代碼 (0 成功、1 失敗、-1 被停止)"""
+        t0 = time.time()
+        usage, finish, got_text = None, "", False
+        event = lambda e: emit({"type": "claude", "data": {"type": "stream_event", "event": e}})
+        event({"type": "message_start", "message": {"id": uuid.uuid4().hex}})
+        try:
+            for kind, val in run.stream(model, messages):
+                if kind == "text":
+                    got_text = True
+                    event({"type": "content_block_delta", "delta": {"type": "text_delta", "text": val}})
+                elif kind == "usage":
+                    usage = providers.claude_usage_format(val)
+                else:
+                    finish = val
+            if run.stopped.is_set():
+                return -1
+            if not got_text:
+                raise providers.ProviderError("Gemini 沒有回傳內容 (原因：%s)" % (finish or "不明"))
+        except providers.ProviderError as e:
+            emit({"type": "stderr", "text": str(e)})
+            return 1
+        if finish not in ("", "stop"):
+            emit({"type": "stderr", "text": "回覆可能不完整 (原因：%s)" % finish})
+        emit({"type": "claude", "data": {"type": "result", "subtype": "success", "usage": usage,
+                                         "duration_ms": int((time.time() - t0) * 1000)}})
+        return 0
+
+    @staticmethod
+    def _claude_run(emit, group, cmd, cwd, env, stdin_data):
+        """執行一次 claude -p，把 stream-json 用 emit 送出，回傳結束代碼"""
+        try:
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, bufsize=0, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    creationflags=NO_WINDOW, start_new_session=not IS_WIN)
+        except Exception as e:
+            emit({"type": "stderr", "text": "啟動失敗: %s" % e})
+            return 1
+        group.add(proc)
+        stderr_buf = []
+
+        def feed():
+            try:
+                proc.stdin.write(stdin_data)
+                proc.stdin.close()
+            except OSError:
+                pass
+
+        def drain():
+            with proc.stderr:
+                for line in iter(proc.stderr.readline, b""):
+                    stderr_buf.append(line.decode("utf-8", "replace"))
+        threading.Thread(target=feed, daemon=True).start()
+        drainer = threading.Thread(target=drain, daemon=True)
+        drainer.start()
+        for line in iter(proc.stdout.readline, b""):
+            line = line.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                emit({"type": "stderr", "text": line})
+                continue
+            emit({"type": "claude", "data": obj})
+        proc.stdout.close()
+        code = proc.wait()
+        if group.stopped:
+            return -1
+        drainer.join(1)
+        if stderr_buf and code != 0:
+            emit({"type": "stderr", "text": "".join(stderr_buf)[-4000:]})
+        return code
+
+    # ---------- 圖形模式 ----------
+    def graph_chat(self, run_id, body, message, prompt, attachments, cwd, env):
+        """主要 agent 選出一個或多個 agent，同時執行。
+
+        事件：route_start → route {agents:[...]} → 各 agent 的事件 (都帶 agent 欄位) → agent_exit → exit"""
+        group = RunGroup()
+        with RUNS_LOCK:
+            RUNS[run_id] = group
+        self.log_message("run %s [graph] cwd=%s", run_id[:8], cwd)
+        try:
+            self._sse_start()
+            self._sse({"type": "start", "run_id": run_id, "cwd": cwd})
+            cfg = load_agents()
+            direct = next((a for a in cfg["agents"] if a["id"] == body.get("target_agent")), None)
+            if direct:   # 使用者在圖上點了某個 agent → 直接交給它，不經過主要 agent
+                pick = {"picks": [(direct, "使用者直接對你說話")], "reason": "使用者直接指定"}
+            else:
+                self._sse({"type": "route_start", "router": cfg["router"].get("name") or "主要 agent"})
+                pick = self.route(group, cfg, message, attachments, body, cwd, env)
+                if pick is None:   # 判斷階段被停止
+                    return self._sse({"type": "exit", "code": -1})
+                if "error" in pick:   # 主要 agent 執行失敗 (例如 Claude 登入失效)
+                    self._sse({"type": "route", "agents": [], "failed": True})
+                    self._sse({"type": "stderr", "text": pick["error"]})
+                    return self._sse({"type": "exit", "code": 1})
+            self._sse({"type": "route", "direct": bool(direct), "reason": pick["reason"],
+                       "fallback": pick.get("fallback", False), "cost": pick.get("cost"),
+                       "duration_ms": pick.get("duration_ms", 0), "usage": pick.get("usage"),
+                       "agents": [{"id": a["id"], "name": a.get("name") or a["id"], "icon": a.get("icon") or "",
+                                   "task": task} for a, task in pick["picks"]]})
+            codes = {}
+            names = {a["id"]: a.get("name") or a["id"] for a, _ in pick["picks"]}
+
+            def work(agent, task):
+                aid = agent["id"]
+                others = "、".join(n for i, n in names.items() if i != aid)
+                if others:   # 不說的話，agent 會以為自己要負責去問其他 agent
+                    task += ("\n(這則訊息也同時分派給：%s，他們會各自回覆使用者。你只要完成自己的部分，"
+                             "不必代替、轉達或提到他們。)" % others)
+                emit = lambda obj: self._sse(dict(obj, agent=aid))
+                try:
+                    try:
+                        code = self._agent_run(emit, group, body, agent, task, message, prompt, attachments, cwd, env)
+                    except ClientGone:
+                        raise
+                    except Exception as e:   # 一個 agent 出錯不影響其他 agent
+                        emit({"type": "stderr", "text": "執行失敗: %s" % (e or e.__class__.__name__)})
+                        code = 1
+                    codes[aid] = -1 if group.stopped else code
+                    emit({"type": "agent_exit", "code": codes[aid]})
+                except ClientGone:
+                    group.kill()
+
+            threads = [threading.Thread(target=work, args=p, daemon=True) for p in pick["picks"]]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self._sse({"type": "exit", "code": -1 if group.stopped else
+                       0 if all(c == 0 for c in codes.values()) else 1})
+        except CLIENT_GONE:
+            pass
+        finally:
+            group.kill()
+            with RUNS_LOCK:
+                RUNS.pop(run_id, None)
+            for f in self._tmp_files:
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            self._tmp_files = []
+
+    def _agent_run(self, emit, group, body, agent, task, message, prompt, attachments, cwd, env):
+        if agent["provider"] == "gemini":
+            histories = body.get("agent_history") if isinstance(body.get("agent_history"), dict) else {}
+            skill = str(body.get("skill") or "").strip()[:MAX_DESC]
+            system = "[你的角色：%s]\n%s" % (agent.get("name") or agent["id"], agent.get("instructions") or "")
+            if skill:
+                system += "\n\n" + skill_prompt(str(body.get("skill_title") or "")[:MAX_TITLE], skill)
+            try:
+                messages = providers.build_messages(
+                    self._history(histories.get(agent["id"])),
+                    "[主要 agent 的交辦說明]\n%s\n\n[使用者訊息]\n%s" % (task or "(無)", message), attachments, system)
+            except (providers.ProviderError, OSError) as e:
+                emit({"type": "stderr", "text": str(e)})
+                return 1
+            run = providers.ApiRun()
+            group.add(run)
+            return self._gemini_run(emit, run, agent["model"], messages)
+        sessions = body.get("agent_sessions") if isinstance(body.get("agent_sessions"), dict) else {}
+        if agent["provider"] == "openai":
+            return self._codex_run(emit, group, body, agent["model"], sessions.get(agent["id"]),
+                                   self.agent_prompt(agent, task, message), attachments, cwd)
+        cmd = self.claude_cmd(body, sessions.get(agent["id"]), agent)
+        return self._claude_run(emit, group, cmd, cwd, env, self.agent_prompt(agent, task, prompt).encode("utf-8"))
+
+    @staticmethod
+    def _history(items):
+        """前端附上的先前對話 [{role, text, files}] → providers.build_messages 的格式"""
+        out = []
+        for h in items if isinstance(items, list) else []:
+            if not isinstance(h, dict) or h.get("role") not in ("user", "assistant"):
+                continue
+            names = h.get("files") if isinstance(h.get("files"), list) else []
+            paths = [os.path.join(UPLOADS, os.path.basename(str(n))) for n in names]
+            out.append({"role": h["role"], "text": str(h.get("text") or ""),
+                        "paths": [p for p in paths if os.path.isfile(p)]})
+        return out
 
     def claude_cmd(self, body, sid, agent=None):
         cmd = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose",
@@ -1254,17 +1584,21 @@ class Handler(BaseHTTPRequestHandler):
         return "[你的角色：%s]\n%s\n\n[主要 agent 的交辦說明]\n%s\n\n[使用者訊息]\n%s" % (
             agent.get("name") or agent["id"], agent.get("instructions") or "", task or "(無)", prompt)
 
-    def route(self, run_id, cfg, message, images, files, body, cwd, env):
-        """執行主要 agent，回傳 {agent, reason, task, ...}；被停止時回傳 None"""
-        agents = cfg["agents"]
+    def route(self, group, cfg, message, attachments, body, cwd, env):
+        """執行主要 agent，回傳 {picks: [(agent, task)], reason, ...}；被停止時回傳 None"""
+        agents = [a for a in cfg["agents"] if not a.get("unavailable")] or cfg["agents"]
         router = cfg["router"]
-        listing = "\n".join("- %s（%s）：%s" % (a["id"], a.get("name") or a["id"], a.get("description") or "")
-                            for a in agents)
-        prompt = ROUTER_PROMPT.format(agents=listing, message=message or "(沒有文字)",
-                                      images="".join(
-                                          ["\n(使用者另外附了 %d 張圖片)" % len(images)] if images else []) + "".join(
-                                          ["\n(使用者另外附了 %d 個檔案：%s)" % (len(files), "、".join(
-                                              os.path.splitext(f)[1] or "?" for f in files))] if files else []))
+        images = [f for f in attachments if is_image(f)]
+        files = [f for f in attachments if not is_image(f)]
+        model_of = lambda a: "ChatGPT" if a["provider"] == "openai" or a["id"] == "chatgpt" else a["provider"].capitalize()
+        listing = "\n".join("- %s（%s，模型：%s）：%s" % (
+            a["id"], a.get("name") or a["id"], model_of(a), a.get("description") or "") for a in agents)
+        claude = next((a["id"] for a in agents if a["id"] == router.get("fallback")), agents[-1]["id"])
+        extra = "\n(使用者另外附了 %d 張圖片)" % len(images) if images else ""
+        if files:
+            extra += "\n(使用者另外附了 %d 個檔案：%s)" % (
+                len(files), "、".join(os.path.splitext(f)[1] or "?" for f in files))
+        prompt = ROUTER_PROMPT.format(agents=listing, limit=MAX_AGENTS, claude=claude, message=message or "(沒有文字)", images=extra)
         cmd = [CLAUDE, "-p", "--output-format", "json", "--max-turns", "1"]
         model = safe_model(router.get("model")) or safe_model(body.get("model"))
         if model:
@@ -1274,8 +1608,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, creationflags=NO_WINDOW, start_new_session=not IS_WIN)
-            with RUNS_LOCK:
-                RUNS[run_id] = proc
+            group.add(proc)
             try:
                 out, _ = proc.communicate(prompt.encode("utf-8"), timeout=180)
             except subprocess.TimeoutExpired:
@@ -1283,7 +1616,7 @@ class Handler(BaseHTTPRequestHandler):
                 proc.communicate()
         except OSError as e:
             sys.stderr.write("router 啟動失敗: %s\n" % e)
-        if run_id in STOPPED:
+        if group.stopped:
             return None
 
         pick, text = {}, ""
@@ -1306,14 +1639,22 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(pick, dict):
             pick = {}
         by_id = {a["id"]: a for a in agents}
-        agent = by_id.get(str(pick.get("agent", "")))
-        fallback = agent is None
+        items = pick.get("agents")
+        if not isinstance(items, list):
+            items = [pick]   # 只回了單一 {"agent": ..., "task": ...}
+        picks = {}
+        for it in items:
+            it = it if isinstance(it, dict) else {"agent": it}
+            agent = by_id.get(str(it.get("agent", "")))
+            if agent and agent["id"] not in picks and len(picks) < MAX_AGENTS:
+                picks[agent["id"]] = (agent, str(it.get("task") or ""))
+        fallback = not picks
         if fallback:   # 判斷失敗 → 交給 router.fallback 指定的 agent，沒有就用最後一個
             agent = by_id.get(router.get("fallback")) or agents[-1]
-        return {"agent": agent, "fallback": fallback, "cost": cost, "usage": usage,
+            picks[agent["id"]] = (agent, "")
+        return {"picks": list(picks.values()), "fallback": fallback, "cost": cost, "usage": usage,
                 "duration_ms": int((time.time() - t0) * 1000),
-                "reason": str(pick.get("reason") or ("主要 agent 沒有給出有效的判斷，改用預設 agent" if fallback else "")),
-                "task": str(pick.get("task") or "")}
+                "reason": str(pick.get("reason") or ("主要 agent 沒有給出有效的判斷，改用預設 agent" if fallback else ""))}
 
 
 def main():

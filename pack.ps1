@@ -13,7 +13,7 @@ $out = Join-Path $dist ("$name-" + (Get-Date -Format 'yyyyMMdd-HHmm') + '.zip')
 
 $excludeDirs = @('.git', 'dist', '__pycache__', '.claude', '.vscode', '.idea')
 if (-not $IncludeData) { $excludeDirs += @('history', 'uploads') }
-$excludeFiles = @('gemini_key.txt', 'openai_key.txt', 'gui_token.txt', '.env', '*.pyc')
+$excludeFiles = @('gemini_key.txt', 'openai_key.txt', 'openai_settings.json', 'gui_token.txt', '.env', '*.pyc')
 
 function Test-Excluded([string]$rel) {
     $parts = $rel -split '[\\/]'

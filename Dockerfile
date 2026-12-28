@@ -24,7 +24,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash \
  && claude --version
 
 WORKDIR /app
-COPY --chown=app:app server.py agents.json ./
+COPY --chown=app:app server.py providers.py openai_codex.py agents.json ./
 COPY --chown=app:app static ./static
 COPY --chown=app:app tools ./tools
 # history/、uploads/、~/.claude 會由 docker-compose 掛載成 volume，這裡先建立好 (權限屬於 app)
