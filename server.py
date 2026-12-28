@@ -3,23 +3,28 @@
 
 只用 Python 標準函式庫 (3.8+)。
   python server.py                    # http://127.0.0.1:4041
-  python server.py --host 0.0.0.0 --token mysecret   # 開放區網存取 (務必設 token)
+  python server.py --host 0.0.0.0 --token mysecret   # 開放區網存取
 """
 import argparse
 import base64
 import codecs
+import hmac
+import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import uuid
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
@@ -180,7 +185,28 @@ def load_agents():
 def safe_model(m):
     m = (m or "").strip()
     return m if m and re.match(r"^[\w.\-\[\]]+$", m) else ""
-CONFIG = {"token": None, "cwd": os.getcwd()}
+CONFIG = {"token": None, "cwd": os.getcwd(), "hosts": set()}
+TOKEN_FILE = os.path.join(BASE, "gui_token.txt")   # 自動產生的存取密碼 (已加入 .gitignore，打包也會排除)
+
+
+def load_token():
+    """讀取自動產生的密碼，第一次執行時建立；寫不進檔案就只在這次執行有效"""
+    try:
+        with open(TOKEN_FILE, encoding="utf-8-sig") as f:
+            tok = f.read().strip()
+        if tok:
+            return tok
+    except OSError:
+        pass
+    tok = secrets.token_urlsafe(24)
+    try:
+        with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+            f.write(tok + "\n")
+    except OSError as e:
+        print("!! 無法寫入 %s (%s)，這次的密碼重啟後會改變" % (TOKEN_FILE, e))
+    return tok
+
+
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
 API_VERSION = 9
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
@@ -673,7 +699,38 @@ class Handler(BaseHTTPRequestHandler):
         if not tok:
             return True
         q = parse_qs(urlparse(self.path).query)
-        return self.headers.get("X-Token") == tok or q.get("token", [None])[0] == tok
+        given = self.headers.get("X-Token") or q.get("token", [""])[0]
+        return hmac.compare_digest(given.encode("utf-8", "replace"), tok.encode("utf-8"))
+
+    def _trusted_source(self):
+        """擋掉其他網站經由使用者的瀏覽器送來的請求。
+        Host：必須是 IP、localhost 或已知的主機名稱 (防 DNS rebinding：惡意網域改指向 127.0.0.1)
+        Origin：瀏覽器跨站送 POST 一定會帶，必須和 Host 相同；curl 等非瀏覽器程式不會帶"""
+        host = (self.headers.get("Host") or "").strip().lower()
+        try:
+            name = urlparse("//" + host).hostname or ""
+            origin = self.headers.get("Origin")
+            if origin is not None and urlparse(origin.strip().lower()).netloc != host:
+                return False
+        except ValueError:
+            return False
+        if name in CONFIG["hosts"]:
+            return True
+        try:
+            ipaddress.ip_address(name)
+            return True
+        except ValueError:
+            return False
+
+    def parse_request(self):   # 所有請求 (GET/POST/PUT/DELETE) 都先經過這裡
+        if not super().parse_request():
+            return False
+        if self._trusted_source():
+            return True
+        self.close_connection = True
+        self.log_message("拒絕來源不明的請求 Host=%r Origin=%r", self.headers.get("Host"), self.headers.get("Origin"))
+        self._json(403, {"error": "來源不被允許 (Host / Origin 檢查)"})
+        return False
 
     def _json(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -692,6 +749,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")   # 不讓其他網站把這個頁面嵌進去騙點擊
         if download:   # 非圖片的上傳檔一律下載，避免上傳的 html/svg 在本站執行
             self.send_header("Content-Disposition", "attachment")
         self.send_header("Content-Length", str(len(data)))
@@ -1171,14 +1229,19 @@ def main():
     ap = argparse.ArgumentParser(description="Claude GUI web server")
     ap.add_argument("--host", default="127.0.0.1", help="綁定位址 (預設 127.0.0.1 只允許本機)")
     ap.add_argument("--port", type=int, default=4041)
-    ap.add_argument("--token", default=os.environ.get("CLAUDE_GUI_TOKEN"), help="存取密碼 (開放區網時務必設定)")
+    ap.add_argument("--token", default=os.environ.get("CLAUDE_GUI_TOKEN"), help="存取密碼 (沒指定就自動產生，存在 gui_token.txt)")
+    ap.add_argument("--no-token", action="store_true", help="不使用密碼 (不建議)")
+    ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                    help="允許用這個網域名稱連線 (反向代理或自訂網域時需要，可重複)")
+    ap.add_argument("--open", action="store_true", help="啟動後用瀏覽器開啟網頁")
     ap.add_argument("--cwd", default=os.getcwd(), help="預設工作目錄")
     a = ap.parse_args()
-    CONFIG["token"] = a.token
+    CONFIG["token"] = None if a.no_token else a.token or load_token()
+    CONFIG["hosts"] = {h.lower() for h in ["localhost", socket.gethostname(), a.host] + a.allow_host}
     CONFIG["cwd"] = os.path.abspath(a.cwd)
 
-    if a.host not in ("127.0.0.1", "localhost") and not a.token:
-        print("!! 警告: 對外開放卻沒有設定 --token，任何連得到的人都能在這台電腦執行指令！")
+    if not CONFIG["token"]:
+        print("!! 警告: 沒有使用密碼，任何連得到的人或程式都能在這台電腦執行指令！")
     # Windows 上 SO_REUSEADDR 會讓多個 process 同時綁同一個 port，舊的 server 會默默搶走連線
     if os.name == "nt":
         ThreadingHTTPServer.allow_reuse_address = False
@@ -1190,9 +1253,11 @@ def main():
         sys.exit(1)
     httpd.daemon_threads = True
     url = "http://%s:%d/" % ("127.0.0.1" if a.host == "0.0.0.0" else a.host, a.port)
-    if a.token:
-        url += "?token=" + a.token
+    if CONFIG["token"]:
+        url += "?token=" + quote(CONFIG["token"], safe="")
     print("Claude GUI 啟動: %s" % url)
+    if a.open:
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
     print("claude 執行檔: %s" % (CLAUDE or "找不到 (只能用 Shell 模式)"))
     print("預設工作目錄: %s" % CONFIG["cwd"])
     try:

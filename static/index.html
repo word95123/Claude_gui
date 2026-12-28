@@ -332,7 +332,12 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 </dialog>
 <script>
 const $ = s => document.querySelector(s);
-const TOKEN = new URLSearchParams(location.search).get('token') || '';
+// 網址帶的 token 存到這個瀏覽器，並從網址列移除 (避免留在書籤、截圖)；之後直接開網址就能用
+const TOKEN = (() => {
+  const u = new URL(location.href), t = u.searchParams.get('token');
+  if (t){ localStorage.setItem('cg_token', t); u.searchParams.delete('token'); history.replaceState(null, '', u); }
+  return t || localStorage.getItem('cg_token') || '';
+})();
 const H = {'Content-Type':'application/json', ...(TOKEN?{'X-Token':TOKEN}:{})};
 const withTok = u => TOKEN ? u + (u.includes('?')?'&':'?') + 'token=' + encodeURIComponent(TOKEN) : u;
 
@@ -1236,10 +1241,16 @@ document.addEventListener('click', e => {
 });
 $('#lightbox').onclick = () => $('#lightbox').style.display = 'none';
 
+function askToken(){
+  $('#msgs').innerHTML = `<div class="empty"><h1>${TOKEN ? '密碼不正確' : '需要密碼'}</h1><div>請貼上專案資料夾裡 <code>gui_token.txt</code> 的內容，或 <code>--token</code> 指定的密碼。<br>也可以直接開啟 server 視窗顯示的網址。</div>
+    <form id="tokForm" class="prow" style="max-width:420px;margin:14px auto"><input id="tokIn" type="password" autocomplete="off" placeholder="密碼"><button class="pbtn">進入</button></form></div>`;
+  $('#tokForm').onsubmit = e => { e.preventDefault(); const t = $('#tokIn').value.trim(); if (t){ localStorage.setItem('cg_token', t); location.reload(); } };
+  $('#tokIn').focus();
+}
 (async () => {
   try {
     const r = await fetch(withTok('/api/config'), {headers:H});
-    if (r.status === 401){ $('#msgs').innerHTML = '<div class="empty"><h1>需要 token</h1><div>請用 ?token=xxx 開啟此頁</div></div>'; return; }
+    if (r.status === 401){ askToken(); return; }
     const cfg = await r.json();
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude){ settings.mode = 'shell'; saveSettings(); }

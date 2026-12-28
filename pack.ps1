@@ -1,5 +1,5 @@
 ﻿# 把專案打包成 dist\claude_gui-<日期>.zip
-# 排除：.git、對話紀錄 (history)、上傳檔 (uploads)、API key、快取
+# 排除：.git、對話紀錄 (history)、上傳檔 (uploads)、API key、存取密碼、.env、快取
 #   powershell -ExecutionPolicy Bypass -File pack.ps1
 #   powershell -ExecutionPolicy Bypass -File pack.ps1 -IncludeData   # 連 history/uploads 一起打包
 param([switch]$IncludeData)
@@ -13,7 +13,7 @@ $out = Join-Path $dist ("$name-" + (Get-Date -Format 'yyyyMMdd-HHmm') + '.zip')
 
 $excludeDirs = @('.git', 'dist', '__pycache__', '.claude', '.vscode', '.idea')
 if (-not $IncludeData) { $excludeDirs += @('history', 'uploads') }
-$excludeFiles = @('gemini_key.txt', 'openai_key.txt', '*.pyc')
+$excludeFiles = @('gemini_key.txt', 'openai_key.txt', 'gui_token.txt', '.env', '*.pyc')
 
 function Test-Excluded([string]$rel) {
     $parts = $rel -split '[\\/]'

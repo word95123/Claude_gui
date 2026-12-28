@@ -25,6 +25,9 @@ openai_key.txt
 runtime/
 dist/
 
+# 自動產生的網頁存取密碼
+gui_token.txt
+
 # Docker 的環境變數 (含 token)
 .env
 

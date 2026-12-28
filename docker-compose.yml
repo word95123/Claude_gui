@@ -1,7 +1,7 @@
 # 用法 (在這個資料夾)：
 #   1. 複製 .env.example 成 .env，填入 CLAUDE_CODE_OAUTH_TOKEN 等設定
 #   2. docker compose up -d --build
-#   3. 開啟 http://127.0.0.1:4041/   (有設 CLAUDE_GUI_TOKEN 的話加上 ?token=...)
+#   3. 開啟 http://127.0.0.1:4041/   (加上 ?token=密碼；完整網址看 docker compose logs)
 #   停止：docker compose down      看 log：docker compose logs -f
 services:
   claude-gui:
@@ -11,7 +11,7 @@ services:
     init: true                 # 回收結束的子行程 (claude、bash 會開很多子行程)
     restart: unless-stopped
     ports:
-      - "127.0.0.1:4041:4041"  # 只讓這台電腦連；要給區網用改成 "4041:4041" 並務必設定 CLAUDE_GUI_TOKEN
+      - "127.0.0.1:4041:4041"  # 只讓這台電腦連；要給區網用改成 "4041:4041" 並設定 CLAUDE_GUI_TOKEN
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}   # Claude 登入 (在主機執行 claude setup-token 取得)
       CLAUDE_GUI_TOKEN: ${CLAUDE_GUI_TOKEN:-}                 # 網頁的存取密碼
