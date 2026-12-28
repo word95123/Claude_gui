@@ -10,6 +10,7 @@ __pycache__/
 *.py[cod]
 gemini_key.txt
 openai_key.txt
+openai_settings.json
 .claude/
 *.pptx
 start.bat

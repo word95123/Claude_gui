@@ -22,6 +22,7 @@ gemini_key.txt
 
 # OpenAI API key
 openai_key.txt
+openai_settings.json
 runtime/
 dist/
 

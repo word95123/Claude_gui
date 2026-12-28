@@ -100,9 +100,12 @@ powershell -ExecutionPolicy Bypass -File pack.ps1                        # 打�
 
 在模式選單選「圖形模式」，或打開右側 🧰 工具面板的開關：
 
-1. 訊息先交給「主要 agent」，由它選出最適合的 agent 並寫一句交辦說明
-2. 選中的 agent 執行任務，關係圖會顯示思考中、使用工具、回覆中等狀態
-3. 點關係圖上的 agent 可以直接對它說話，不經過分派；點主要 agent 恢復自動分派
+1. 訊息先交給「主要 agent」，由它選出適合的 agent 並寫交辦說明。預設只選一個；要求多個 agent 一起回答或比較時，會同時分派給多個（最多 4 個）
+2. 選中的 agent 同時執行任務，回覆分開顯示，一個失敗不影響其他；關係圖會顯示思考中、使用工具、回覆中、完成、失敗等狀態
+3. 關係圖下方會畫出每個參與 agent 的**底層路徑**：它開的 subagent（可多層）、使用的工具與外部模型（Gemini / OpenAI / Codex），以及各自的執行中、完成、失敗狀態
+   路徑依模型分頁（Claude / Gemini / ChatGPT），這一輪有用到的才出現
+4. Gemini 與 ChatGPT 平常收在「＋外部」，點開可選擇並直接對話；目前對話用過就會保留分支，開新對話時收回
+5. 點關係圖上的 agent 可以直接對它說話，不經過分派；點主要 agent 恢復自動分派
 
 每個 agent 在同一則對話裡各自保有記憶，彼此看不到對方的內容。自動分派時每則訊息會多一次 `claude` 呼叫。
 
@@ -116,10 +119,47 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 | `agents[].name` / `icon` | 顯示名稱與圖示 |
 | `agents[].description` | 給主要 agent 判斷用的說明 |
 | `agents[].instructions` | 給該 agent 的角色說明 |
+| `agents[].provider` | 選填，`gemini` 表示由 Gemini 直接執行（純聊天，沒有工具）；`openai` 表示由 ChatGPT 透過 Codex CLI 執行；不填就是 Claude |
 | `agents[].model` | 選填，該 agent 專用的模型 |
 | `agents[].allowed_tools` | 選填，不需確認就能用的工具，例如只放行 `python {BASE}/tools/gemini.py` |
 
 `instructions` 和 `allowed_tools` 裡的 `{BASE}` 會被換成專案目錄。
+
+## Gemini 聊天
+
+上方「模型」選單可以改用 Gemini 聊天（純聊天，不能改檔或執行指令；可附圖片與文字類檔案）。
+
+1. 到 [Google AI Studio](https://aistudio.google.com/apikey) 取得 API key
+2. 打開右側 🧰 工具面板的「🔑 Gemini」貼上 key，驗證成功後會存到 `gemini_key.txt`（明文，已加入 `.gitignore`），圖片處理 agent 也會共用。Docker 請改用環境變數 `GEMINI_API_KEY`
+3. 在「模型」選單選擇 Gemini 模型。選單只列 Flash 系列；免費額度以 AI Studio 顯示為準
+
+Claude 與 Gemini 之間切換會開新對話。訊息、附件與同一對話的先前內容會送到 Google，請勿傳送機密資料。
+
+完整步驟與常見問題見 [docs/gemini-setup.md](docs/gemini-setup.md)。
+
+測試：`python tests/test_gemini.py`、`python tests/test_graph.py`、`python tests/test_codex.py`、`python tests/test_ui.py`（使用模擬伺服器，不需要 key）。測試目標見 [docs/test-goals.md](docs/test-goals.md)。
+
+## ChatGPT（API 或訂閱）
+
+「模型」選單的 ChatGPT 群組，以及圖形模式的「🤖 ChatGPT」agent，都透過官方 [Codex CLI](https://developers.openai.com/codex/cli) 在對話目錄執行，可以讀檔、改檔。
+
+1. 安裝 Codex CLI：`winget install OpenAI.Codex`，然後重新啟動伺服器
+2. 打開右側 🧰 工具面板的「🤖 ChatGPT」，選擇授權方式：
+   - **API key**：按用量計費，存到 `openai_key.txt`（明文，已加入 `.gitignore`）；也可以用環境變數 `OPENAI_API_KEY`
+   - **ChatGPT 訂閱**：按「登入 ChatGPT」，在瀏覽器完成官方登入
+3. 在「模型」選單選擇 GPT
+
+| 網頁上的權限 | Codex 沙箱 |
+|---|---|
+| `default`、`plan` | `read-only`：只能讀 |
+| `acceptEdits` | `workspace-write`：可改對話目錄（與系統暫存目錄）的檔案 |
+| `bypassPermissions` | `danger-full-access`：沒有限制 |
+
+- 本程式不讀取也不保存 ChatGPT 的登入憑證；要登出請執行 `codex logout`
+- 兩種方式不會自動切換。訂閱額度用完只會提示，不會改用 API 計費
+- 授權只能在執行伺服器的電腦上設定；訂閱模式也只有這台電腦的瀏覽器可以使用
+
+修改清單與待辦見 [docs/changes.md](docs/changes.md)。
 
 ## 圖片處理 agent (Gemini)
 
@@ -129,14 +169,14 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 2. 把 key 存成專案根目錄的 `gemini_key.txt`（已加入 `.gitignore`），或設定環境變數 `GEMINI_API_KEY` 後重新啟動伺服器
 3. 換模型：設定環境變數 `GEMINI_IMAGE_MODEL`（預設 `gemini-3.1-flash-image`）或 `GEMINI_TEXT_MODEL`（預設 `gemini-3.5-flash-lite`）
 
-## ChatGPT agent (OpenAI)
+## OpenAI 工具 (tools/openai_chat.py)
 
-「🤖 ChatGPT」agent 會透過 `tools/openai_chat.py` 呼叫 OpenAI API，用來詢問 GPT、看圖或生成圖片。
+可在 `agents.json` 自訂 agent 來呼叫的小工具，用 OpenAI API 詢問 GPT、看圖或生成圖片。內建的 ChatGPT agent 已改用 Codex CLI，不再使用它。
 
 1. 把 OpenAI API key 存成專案根目錄的 `openai_key.txt`（已加入 `.gitignore`），或設定環境變數 `OPENAI_API_KEY` 後重新啟動伺服器
 2. 換模型：設定環境變數 `OPENAI_TEXT_MODEL`（預設 `gpt-5-mini`）或 `OPENAI_IMAGE_MODEL`（預設 `gpt-image-1`）
 
-> 使用這兩個 agent 時，問題和附上的圖片會送到 Google 或 OpenAI 的伺服器，請勿傳送機密資料。
+> 使用這些功能時，問題和附上的圖片會送到 Google 或 OpenAI 的伺服器，請勿傳送機密資料。
 
 ## 資料存放位置
 
@@ -158,6 +198,7 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 server.py  (ThreadingHTTPServer)
    │  subprocess
    ├─ claude -p --output-format stream-json ...   (Claude 模式；圖形模式會先多跑一次主要 agent)
+   ├─ codex exec --json ...                       (ChatGPT)
    └─ powershell -Command ... / bash -lc ...       (Shell 模式)
 ```
 
@@ -168,6 +209,10 @@ server.py  (ThreadingHTTPServer)
 | GET | `/api/config` | 預設工作目錄、claude 路徑、平台 |
 | GET | `/api/agents` | agent 清單（讀自 `agents.json`） |
 | GET | `/api/usage` | Claude 用量，快取 60 秒；`?refresh=1` 強制更新 |
+| GET | `/api/gemini` | Gemini 是否已設定 key、可用模型（不會回傳 key） |
+| POST | `/api/gemini/key` | 驗證並儲存 Gemini API key；空字串 = 移除 |
+| GET | `/api/openai` | ChatGPT 的授權方式與狀態（不會回傳 key 或憑證）；`?refresh=1` 重新檢查登入 |
+| POST | `/api/openai/{key,mode,login,cancel}` | 設定 key、切換授權方式、開始 / 取消登入（只限本機） |
 | POST | `/api/chat` | 執行一輪對話 / 指令，回傳 SSE 串流 |
 | POST | `/api/stop` | 停止執行中的 run |
 | POST | `/api/upload` | 上傳圖片或任何檔案（base64 data URL，上限 20MB） |
@@ -181,6 +226,9 @@ server.py  (ThreadingHTTPServer)
 
 ```
 server.py           後端伺服器
+openai_codex.py     ChatGPT（授權設定、執行 Codex CLI）
+providers.py        Gemini 聊天（API key、模型清單、串流）
+tests/              自動測試
 static/index.html   前端介面
 agents.json         圖形模式的 agent 定義
 tools/gemini.py     呼叫 Gemini（問答、看圖、生圖）

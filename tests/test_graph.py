@@ -1,0 +1,125 @@
+"""圖形模式同時分派多個 agent 的測試：假的 claude + 模擬的 Gemini，不花額度。
+
+  python tests/test_graph.py
+"""
+import json
+import os
+import sys
+import threading
+import time
+import unittest
+
+import test_gemini as base
+from test_gemini import TMP, call, providers, server
+
+FAKE = os.path.join(TMP.name, "fake_claude.py")
+with open(FAKE, "w", encoding="utf-8") as f:
+    f.write(r'''
+import json, sys, time
+text = sys.stdin.buffer.read().decode("utf-8")
+def out(o): print(json.dumps(o), flush=True)
+if "路由器" in text:
+    msg = text.split("<<<")[1]
+    pick = lambda *ids: json.dumps({"agents": [{"agent": i, "task": "T-" + i} for i in ids], "reason": "R"})
+    for key, res in (("PAIR", pick("gem", "cl", "gem", "none")), ("OLD", json.dumps({"agent": "cl", "task": "t"})),
+                     ("QUOTA", pick("quota", "cl")), ("SLOW", pick("slow", "cl")), ("LIST", text), ("BAD", "??")):
+        if key in msg:
+            out({"result": res, "total_cost_usd": 0}); break
+else:
+    time.sleep(20 if "SLOW" in text else 1)
+    out({"type": "assistant", "session_id": "abcdef12-1", "message": {"id": "m", "content": [{"type": "text", "text": "CLAUDE-REPLY"}]}})
+    out({"type": "result", "subtype": "success", "session_id": "abcdef12-1"})
+''')
+if os.name == "nt":
+    server.CLAUDE = os.path.join(TMP.name, "claude.bat")
+    with open(server.CLAUDE, "w") as f:
+        f.write('@"%s" "%s"\n' % (sys.executable, FAKE))
+else:
+    server.CLAUDE = os.path.join(TMP.name, "claude")
+    with open(server.CLAUDE, "w") as f:
+        f.write('#!/bin/sh\nexec "%s" "%s"\n' % (sys.executable, FAKE))
+    os.chmod(server.CLAUDE, 0o755)
+
+server.AGENTS_FILE = os.path.join(TMP.name, "agents.json")
+with open(server.AGENTS_FILE, "w", encoding="utf-8") as f:
+    json.dump({"router": {"fallback": "cl"}, "agents": [
+        {"id": "gem", "name": "Gem", "provider": "gemini", "instructions": "GEM-ROLE"},
+        {"id": "quota", "provider": "gemini", "model": "quota-flash"},
+        {"id": "slow", "provider": "gemini", "model": "slow-flash"},
+        {"id": "cl", "name": "Cl"}]}, f)
+
+
+def graph(message, **kw):
+    text = call("/api/chat", dict({"mode": "graph", "message": message, "cwd": TMP.name}, **kw))[1]
+    return [json.loads(x[6:]) for x in text.split("\n\n") if x.startswith("data: ")]
+
+
+def exits(ev):
+    return {e["agent"]: e["code"] for e in ev if e["type"] == "agent_exit"}
+
+
+def route(ev):
+    return next(e for e in ev if e["type"] == "route")
+
+
+class GraphTest(unittest.TestCase):
+    def setUp(self):
+        base.SEEN.clear()
+        with open(providers.KEY_FILE, "w") as f:
+            f.write(base.GOOD)
+
+    def test_parallel(self):
+        ev = graph("PAIR")
+        self.assertEqual([(a["id"], a["task"]) for a in route(ev)["agents"]], [("gem", "T-gem"), ("cl", "T-cl")])
+        self.assertEqual(exits(ev), {"gem": 0, "cl": 0})
+        self.assertEqual(ev[-1], {"type": "exit", "code": 0})
+        kinds = [(e.get("agent"), e["type"]) for e in ev]
+        # claude 要等 1 秒：Gemini 先完成，代表兩者是同時跑而不是排隊
+        self.assertLess(kinds.index(("gem", "agent_exit")), kinds.index(("cl", "claude")))
+        m = base.SEEN[0]["messages"]
+        self.assertIn("GEM-ROLE", m[0]["content"])
+        self.assertIn("T-gem", m[-1]["content"])
+        self.assertEqual(server.RUNS, {})
+
+    def test_failure_is_isolated(self):
+        ev = graph("QUOTA")
+        self.assertEqual(exits(ev), {"quota": 1, "cl": 0})
+        self.assertIn("額度", next(e["text"] for e in ev if e["type"] == "stderr" and e["agent"] == "quota"))
+        self.assertEqual(ev[-1]["code"], 1)
+
+    def test_old_format_and_fallback(self):
+        self.assertEqual([a["id"] for a in route(graph("OLD"))["agents"]], ["cl"])
+        r = route(graph("BAD"))
+        self.assertTrue(r["fallback"])
+        self.assertEqual([a["id"] for a in r["agents"]], ["cl"])
+
+    def test_direct_with_memory(self):
+        ev = graph("第二題", target_agent="gem", agent_history={
+            "gem": [{"role": "user", "text": "第一題"}, {"role": "assistant", "text": "答一"}], "cl": "壞資料"})
+        self.assertFalse(any(e["type"] == "route_start" for e in ev))
+        self.assertTrue(route(ev)["direct"])
+        self.assertEqual([m["role"] for m in base.SEEN[0]["messages"]], ["system", "user", "assistant", "user"])
+
+    def test_no_key_not_routed(self):
+        os.remove(providers.KEY_FILE)
+        agents = json.loads(call("/api/agents")[1])["agents"]
+        self.assertEqual([bool(a.get("unavailable")) for a in agents], [True, True, True, False])
+        self.assertEqual([a["id"] for a in route(graph("PAIR"))["agents"]], ["cl"])
+
+    def test_stop_all(self):
+        out = []
+        t0 = time.time()
+        t = threading.Thread(target=lambda: out.append(graph("SLOW", run_id="g1")))
+        t.start()
+        while time.time() - t0 < 6 and not (server.RUNS.get("g1") and len(server.RUNS["g1"].items) == 3):
+            time.sleep(0.02)   # 主要 agent + 兩個 agent 都啟動
+        call("/api/stop", {"run_id": "g1"})
+        t.join(6)
+        self.assertLess(time.time() - t0, 7)
+        self.assertEqual(exits(out[0]), {"slow": -1, "cl": -1})
+        self.assertEqual(out[0][-1]["code"], -1)
+        self.assertEqual(server.RUNS, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

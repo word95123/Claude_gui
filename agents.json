@@ -41,12 +41,18 @@
       "id": "chatgpt",
       "name": "ChatGPT",
       "icon": "🤖",
-      "description": "使用者明確要求用 ChatGPT / GPT / OpenAI 回答、想聽 GPT 的意見，或要用 ChatGPT 生圖",
-      "instructions": "你負責把問題轉交給 ChatGPT (OpenAI API)。用 Bash 或 PowerShell 執行下面的指令（照抄指令開頭，不要改寫路徑）：\n- 問問題或看圖：python {BASE}/tools/openai_chat.py ask \"問題\" [--image 圖片路徑]\n- 生成或修改圖片：python {BASE}/tools/openai_chat.py image \"英文畫面描述\" [--image 參考圖路徑]\n把使用者的問題完整轉給 ChatGPT，再把 ChatGPT 的回答原樣呈現，開頭註明「以下為 ChatGPT 的回答」，不要自己改寫或補充成你的答案。生圖時指令會印出 ![...](/uploads/...) 這一行，請原樣放進回覆。指令失敗時（例如沒有 API key），把錯誤訊息告訴使用者並說明怎麼解決，不要改用自己回答。",
-      "allowed_tools": [
-        "Bash(python {BASE}/tools/openai_chat.py:*)",
-        "PowerShell(python {BASE}/tools/openai_chat.py:*)"
-      ]
+      "provider": "openai",
+      "description": "使用者明確要求用 ChatGPT / GPT / OpenAI / Codex 回答或處理、想聽 GPT 的意見，或要拿 GPT 跟其他 agent 比較。可以讀寫工作目錄的檔案",
+      "instructions": "你是 ChatGPT，直接回答使用者或在工作目錄完成任務；修改檔案後簡短說明改了什麼。做不到的事請直接說明，不要假裝完成。預設用繁體中文。"
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "icon": "✨",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "description": "使用者明確要求用 Gemini / Google 回答、想聽 Gemini 的意見，或要拿 Gemini 跟其他 agent 比較。只能聊天、看圖、讀文字附件，不能讀寫專案檔案或執行指令",
+      "instructions": "你是 Gemini，直接用自己的知識回答使用者。你沒有工具，不能讀寫檔案或執行指令；做不到的事請直接說明，不要假裝完成。預設用繁體中文。"
     },
     {
       "id": "general",
