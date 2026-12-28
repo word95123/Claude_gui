@@ -27,3 +27,6 @@ dist/
 
 # Docker 的環境變數 (含 token)
 .env
+
+# 本機 commit 訊息草稿
+/commit.txt

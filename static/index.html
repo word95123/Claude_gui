@@ -51,6 +51,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 #metaDlg .btns .pri{background:var(--accent);border-color:var(--accent);color:#fff}
 #metaDlg .cnt{font-size:11px;color:var(--muted);text-align:right}
 .skillbar{max-width:820px;margin:0 auto 8px;font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;cursor:pointer}
+.skillbar[hidden]{display:none}
 .skillbar b{color:var(--accent);font-weight:600}
 .skillbar span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ci .b,.route .b{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px}
@@ -253,7 +254,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
         <select id="model"><option value="">預設</option><option>opus</option><option>sonnet</option><option>haiku</option></select>
       </div>
       <div class="grow"></div>
-      <div class="field">目錄 <input id="cwd" spellcheck="false"></div>
+      <div class="field"><span id="cwdLabel">目錄</span> <input id="cwd" spellcheck="false"></div>
       <button class="ib" id="toggleTools" title="工具">🧰</button>
     </div>
     <div id="graphWrap">
@@ -316,6 +317,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
   <form method="dialog">
     <h3>對話設定</h3>
     <label>名稱<input id="metaTitle" maxlength="100" placeholder="例如：週報產生器" autocomplete="off"></label>
+    <label>工作目錄<input id="metaCwd" spellcheck="false" autocomplete="off"></label>
     <label>描述（這個對話的 skill）
       <textarea id="metaDesc" maxlength="20000" placeholder="例如：&#10;你負責把我貼上的工作紀錄整理成週報。&#10;1. 依專案分類&#10;2. 每項寫完成事項、進度、風險&#10;3. 最後列出下週計畫&#10;輸出用繁體中文、Markdown 表格。"></textarea>
     </label>
@@ -339,6 +341,8 @@ let pending = [];          // {id, preview, name, url, uploading}
 let running = null;        // {runId, ctrl, chatId}
 const saveSettings = () => localStorage.setItem('cg_settings', JSON.stringify(settings));
 const cur = () => store.chats.find(c => c.id === store.current);
+// 每個對話有自己的工作目錄 (c.cwd)；settings.cwd 是新對話的預設值，舊對話沒有設定時也用它
+const chatCwd = c => (c && c.cwd) || settings.cwd || '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
 function setCurrent(id){
   store.current = id;
@@ -546,9 +550,43 @@ function renderChat(){
   if (c && !c.messages){
     box.innerHTML = '<div class="empty"><div>載入中…</div></div>';
   } else if (!c || !c.messages.length){
-    box.innerHTML = `<div class="empty"><h1>今天想做什麼？</h1><div>文字或圖片會送到這台電腦的 command line 執行<br>工作目錄：${esc(settings.cwd||'')}</div><div class="topics">${TOPICS.map(t => `<button class="topic" data-topic="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
+    box.innerHTML = `<div class="empty"><h1>今天想做什麼？</h1><div>文字或圖片會送到這台電腦的 command line 執行<br>工作目錄：${esc(chatCwd(c))}</div><div class="topics">${TOPICS.map(t => `<button class="topic" data-topic="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
   } else c.messages.forEach(m => { const e = msgEl(m); m._el = e; box.appendChild(e); });
-  renderSkillBar(); renderList(); scrollDown(true); graphFromChat();
+  renderCwd(); renderSkillBar(); renderList(); scrollDown(true); graphFromChat();
+}
+// ---------- 工作目錄 ----------
+function renderCwd(){
+  const c = cur(), i = $('#cwd');
+  if (document.activeElement !== i) i.value = chatCwd(c);   // 正在輸入時不要蓋掉
+  $('#cwdLabel').textContent = !c ? '預設目錄' : c.cwd ? '對話目錄' : '對話目錄 (未設定，用預設)';
+  i.title = (c ? '只套用到目前這個對話' : '新對話會使用這個目錄') + '\n' + chatCwd(c);
+}
+// 檢查目錄，不存在就問要不要建立。回傳絕對路徑；使用者取消時回傳 null
+async function checkDir(path){
+  const ask = create => apiJson('/api/cwd', {method: 'POST', body: JSON.stringify({path, create})});
+  let r = await ask(false);
+  if (r.missing){
+    if (!confirm(`目錄不存在，要建立嗎？\n${r.cwd}`)) return null;
+    r = await ask(true);
+  }
+  return r.cwd;
+}
+let cwdChange = null;   // 正在檢查/更改目錄時的 promise；send() 會等它，避免目錄還沒改好就在舊目錄執行
+async function changeCwd(c, path){
+  let ok = false;
+  try {
+    const cwd = await checkDir(path);
+    if (cwd){
+      if (c){
+        await apiJson(`/api/chats/${c.id}/meta`, {method: 'POST', body: JSON.stringify({cwd})});
+        c.cwd = cwd;
+      } else { settings.cwd = cwd; saveSettings(); }
+      ok = true;
+    }
+  } catch(e){ alert('目錄沒有更改: ' + e.message); }
+  if (cur() === c){ $('#cwd').value = chatCwd(c); c ? renderCwd() : renderChat(); }
+  renderList();
+  return ok;
 }
 // 輸入框上方顯示目前對話的 skill，點一下可以修改
 function renderSkillBar(){
@@ -561,23 +599,30 @@ function renderSkillBar(){
   }
 }
 
-// ---------- 對話名稱與描述 (skill) ----------
+// ---------- 對話名稱、目錄與描述 (skill) ----------
 function editChatMeta(c){
-  const dlg = $('#metaDlg'), t = $('#metaTitle'), d = $('#metaDesc'), cnt = $('#metaCnt');
+  const dlg = $('#metaDlg'), t = $('#metaTitle'), d = $('#metaDesc'), cnt = $('#metaCnt'), w = $('#metaCwd');
+  w.value = chatCwd(c);
   t.value = c.title || ''; d.value = c.description || '';
   const count = () => cnt.textContent = d.value.length ? `${d.value.length} / 20000 字` : '';
   d.oninput = count; count();
   dlg.onclose = async () => {
     if (dlg.returnValue !== 'save') return;
     const title = t.value.trim(), description = d.value.trim();
-    if (title === (c.title || '') && description === (c.description || '')) return;
+    const dirChanged = w.value.trim() !== chatCwd(c);
+    if (!dirChanged && title === (c.title || '') && description === (c.description || '')) return;
+    const meta = {title, description};
     try {
-      await apiJson(`/api/chats/${c.id}/meta`, {method: 'POST', body: JSON.stringify({title, description})});
+      if (dirChanged){   // 取消建立目錄時，名稱與描述照樣儲存
+        const cwd = await checkDir(w.value.trim());
+        if (cwd) meta.cwd = cwd;
+      }
+      await apiJson(`/api/chats/${c.id}/meta`, {method: 'POST', body: JSON.stringify(meta)});
     } catch(e){ alert('儲存失敗: ' + e.message); return; }
     // 也更新記憶體中的物件，之後整份存檔 (PUT) 才不會把新的名稱/描述蓋回去
-    Object.assign(c, {title, description});
+    Object.assign(c, meta);
     if (!store.chats.includes(c)) store.chats.unshift(c);
-    renderList(); renderSkillBar();
+    renderList(); renderSkillBar(); renderCwd();
   };
   dlg.returnValue = '';
   dlg.showModal(); t.focus();
@@ -589,8 +634,8 @@ function renderList(){
   store.chats.forEach(c => {
     const d = document.createElement('div');
     d.className = 'ci' + (c.id === store.current ? ' on' : '');
-    d.innerHTML = `${c.description?'<span class="sk" title="這個對話有設定 skill">⚡</span>':''}<span class="t">${esc(c.title||'新對話')}</span>${c.mode==='shell'?'<span class="b">sh</span>':c.mode==='graph'?'<span class="b">🕸</span>':''}<button class="e" title="修改名稱與描述">✎</button><button class="x" title="刪除">✕</button>`;
-    if (c.description) d.title = c.description.slice(0, 300);
+    d.innerHTML = `${c.description?'<span class="sk" title="這個對話有設定 skill">⚡</span>':''}<span class="t">${esc(c.title||'新對話')}</span>${c.mode==='shell'?'<span class="b">sh</span>':c.mode==='graph'?'<span class="b">🕸</span>':''}<button class="e" title="修改名稱、目錄與描述">✎</button><button class="x" title="刪除">✕</button>`;
+    d.title = '📁 ' + chatCwd(c) + (c.description ? '\n\n' + c.description.slice(0, 300) : '');
     d.onclick = async e => {
       if (e.target.classList.contains('e')){ editChatMeta(c); return; }
       if (e.target.classList.contains('x')){
@@ -623,7 +668,7 @@ function applySettings(){
   $('#mode').value = settings.mode || 'claude';
   $('#pm').value = settings.pm || 'default';
   $('#model').value = settings.model || '';
-  $('#cwd').value = settings.cwd || '';
+  renderCwd();
   const mode = $('#mode').value, sh = mode === 'shell', gr = mode === 'graph';
   $('#pmField').style.display = $('#modelField').style.display = sh ? 'none' : '';
   const ta = gr ? agentById(gTarget()) : null;   // 圖形模式下直接對話的 agent (沒有 = 自動分派)
@@ -911,7 +956,11 @@ $('#toggleTools').onclick = () => { settings.toolsOpen = !settings.toolsOpen; sa
 $('#closeTools').onclick = () => { settings.toolsOpen = false; saveSettings(); applySettings(); };
 $('#pm').onchange = () => { settings.pm = $('#pm').value; saveSettings(); };
 $('#model').onchange = () => { settings.model = $('#model').value; saveSettings(); };
-$('#cwd').onchange = () => { settings.cwd = $('#cwd').value.trim(); saveSettings(); };
+$('#cwd').onchange = () => {
+  const p = changeCwd(cur(), $('#cwd').value.trim()).finally(() => { if (cwdChange === p) cwdChange = null; });
+  cwdChange = p;
+};
+$('#cwd').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('#toggleSide').onclick = () => $('#side').classList.toggle('hide');
 $('#newChat').onclick = () => { setCurrent(null); renderChat(); $('#input').focus(); };
 
@@ -986,19 +1035,22 @@ async function stop(){
 }
 
 async function send(){
+  if (cwdChange && !(await cwdChange) || running) return;   // 目錄沒改成功就先不要執行
   const text = inp.value.trim();
   const imgs = pending.filter(p => !p.uploading && p.file);
   if (!text && !imgs.length) return;
   const mode = settings.mode || 'claude';
   let c = cur();
+  const cwd = chatCwd(c);
   if (c && !c.messages){
     try { await loadChat(c); } catch(e){ alert('載入對話失敗: ' + e.message); return; }
   }
   if (!c || (c.mode && c.mode !== mode && c.messages.length)){
-    c = {id: uid(), title: '', mode, messages: [], sessionId: null, agentSessions: {}, updated: Date.now()};
+    c = {id: uid(), title: '', mode, messages: [], sessionId: null, agentSessions: {}, cwd, updated: Date.now()};
     store.chats.unshift(c); setCurrent(c.id);
   }
   c.mode = mode;
+  c.cwd = c.cwd || cwd;   // 舊對話第一次執行時固定下來，之後改預設目錄不會影響它
   if (!c.title) c.title = (text || imgs.find(i => !i.isImg)?.name || '圖片').slice(0, 40);
   const um = {role:'user', text, images: imgs.filter(i => i.isImg).map(i => i.url),
               files: imgs.filter(i => !i.isImg).map(i => ({name: i.name, url: i.url})), shell: mode === 'shell'};
@@ -1018,7 +1070,7 @@ async function send(){
       run_id: runId, mode, message: text, files: imgs.map(i => i.file),
       session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
       skill: c.description || '', skill_title: c.title || '',
-      permission_mode: settings.pm || 'default', model: settings.model || '', cwd: settings.cwd || ''
+      permission_mode: settings.pm || 'default', model: settings.model || '', cwd: c.cwd || ''
     })});
     if (!res.ok || !res.body){
       const j = await res.json().catch(() => ({error: res.statusText}));
@@ -1161,7 +1213,7 @@ $('#lightbox').onclick = () => $('#lightbox').style.display = 'none';
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 8;
+    const SERVER_API = 9;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';

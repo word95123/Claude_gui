@@ -182,7 +182,7 @@ def safe_model(m):
     return m if m and re.match(r"^[\w.\-\[\]]+$", m) else ""
 CONFIG = {"token": None, "cwd": os.getcwd()}
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 8
+API_VERSION = 9
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -208,7 +208,8 @@ def list_chats():
             except (OSError, ValueError):
                 continue
             out.append({"id": fn[:-5], "title": c.get("title") or "", "mode": c.get("mode") or "claude",
-                        "updated": c.get("updated") or 0, "description": c.get("description") or ""})
+                        "updated": c.get("updated") or 0, "description": c.get("description") or "",
+                        "cwd": c.get("cwd") or ""})
     out.sort(key=lambda c: c["updated"], reverse=True)
     return out
 
@@ -238,8 +239,14 @@ def write_chat(cid, chat):
 MAX_TITLE, MAX_DESC = 100, 20000
 
 
-def update_chat_meta(cid, title, description):
-    """只改對話的名稱與描述 (描述 = 這個對話的 skill)，不動訊息內容；對話還沒存過就建立一個空的"""
+def resolve_dir(path):
+    """使用者輸入的目錄 → 絕對路徑。去掉檔案總管「複製路徑」帶的引號，以及內容視窗複製時夾帶的隱形方向字元"""
+    path = re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069\x00]", "", str(path or "")).strip().strip('"').strip()
+    return os.path.abspath(os.path.join(CONFIG["cwd"], os.path.expanduser(path))) if path else CONFIG["cwd"]
+
+
+def update_chat_meta(cid, **meta):
+    """只改對話的名稱、描述 (= 這個對話的 skill)、工作目錄，不動訊息內容；對話還沒存過就建立一個空的"""
     p = chat_path(cid)
     if not p:
         return None
@@ -249,7 +256,7 @@ def update_chat_meta(cid, title, description):
                 chat = json.load(f)
         except (OSError, ValueError):
             chat = {"messages": [], "mode": "claude", "updated": int(time.time() * 1000)}
-        chat.update(id=cid, title=title, description=description)
+        chat.update(meta, id=cid)
         tmp = p + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(chat, f, ensure_ascii=False)
@@ -782,16 +789,28 @@ class Handler(BaseHTTPRequestHandler):
             self._tmp_files = []
             return self.chat(body)
         m = re.match(r"^/api/chats/([A-Za-z0-9_-]{1,64})/meta$", path)
-        if m:   # 修改對話名稱與描述 (skill)
-            title = str(body.get("title") or "").strip()[:MAX_TITLE]
-            desc = str(body.get("description") or "").strip()[:MAX_DESC]
+        if m:   # 修改對話名稱、描述 (skill)、工作目錄；只更新有送來的欄位
+            meta = {k: str(body.get(k) or "").strip()[:n]
+                    for k, n in (("title", MAX_TITLE), ("description", MAX_DESC), ("cwd", 4096)) if k in body}
             try:
-                chat = update_chat_meta(m.group(1), title, desc)
+                chat = update_chat_meta(m.group(1), **meta)
             except OSError as e:
                 return self._json(500, {"error": "寫入失敗: %s" % e})
             if chat is None:
                 return self._json(400, {"error": "chat id 不合法"})
-            return self._json(200, {"ok": True, "title": title, "description": desc})
+            return self._json(200, dict(meta, ok=True))
+        if path == "/api/cwd":   # 檢查目錄；不存在時回 missing，使用者確認後再帶 create 來建立
+            cwd = resolve_dir(body.get("path"))
+            if not os.path.isdir(cwd):
+                if os.path.exists(cwd):
+                    return self._json(400, {"error": "這是檔案，不是目錄: %s" % cwd})
+                if not body.get("create"):
+                    return self._json(200, {"cwd": cwd, "missing": True})
+                try:
+                    os.makedirs(cwd)
+                except OSError as e:
+                    return self._json(400, {"error": "無法建立目錄: %s" % e})
+            return self._json(200, {"cwd": cwd})
         if path == "/api/plugins/install":
             # 需要使用者同意時回 200 + needs_consent，讓前端顯示指令與「同意 / 不同意」
             res = plugin_install(str(body.get("id") or ""), str(body.get("accept") or ""))

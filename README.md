@@ -19,7 +19,8 @@
 - **圖形模式（多 agent）**：由「主要 agent」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令
 - **圖片與檔案**：貼上、拖曳或點 📎 上傳（單檔上限 20MB）。圖片會顯示預覽；其他檔案（文件、程式碼、CSV、PDF…）以檔案卡片顯示，Claude 會依檔案類型讀取。Word 檔（`.docx`；`.doc`、`.rtf`、`.odt` 需要本機裝有 Microsoft Word）上傳時會自動轉出一份 `.txt`，讓 Claude 不需額外權限就能讀取內容。Shell 模式下附件路徑在 `$FILES`，圖片另外在 `$IMAGES`
-- **可調整**：權限模式、模型、工作目錄
+- **可調整**：權限模式、模型
+- **每個對話有自己的工作目錄**：右上角「對話目錄」或對話列表的 ✎ 可以修改，目錄不存在會先詢問是否建立；還沒開始對話時，那一欄是新對話的「預設目錄」
 - **對話紀錄存在伺服器端**（`history/`），換瀏覽器、換裝置都看得到
 - 可隨時停止執行中的指令（會結束整個行程樹）
 - 支援深色模式
@@ -144,7 +145,7 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 | GUI 對話紀錄 | `history/<chat_id>.json` |
 | 上傳的圖片與檔案 | `uploads/` |
 | Claude 的 session（實際上下文） | `~/.claude/projects/<工作目錄>/<session_id>.jsonl` |
-| 介面設定（模式、權限、模型、目錄） | 瀏覽器 localStorage |
+| 介面設定（模式、權限、模型、新對話的預設目錄） | 瀏覽器 localStorage |
 
 `history/` 和 `uploads/` 已列在 `.gitignore`，不會被提交。舊版存在瀏覽器 localStorage 的對話，第一次開啟新版網頁時會自動搬到 `history/`。
 
@@ -172,6 +173,8 @@ server.py  (ThreadingHTTPServer)
 | POST | `/api/upload` | 上傳圖片或任何檔案（base64 data URL，上限 20MB） |
 | GET | `/api/chats` | 對話列表 |
 | GET / PUT / DELETE | `/api/chats/<id>` | 讀取 / 儲存 / 刪除對話 |
+| POST | `/api/chats/<id>/meta` | 修改對話的名稱、描述、工作目錄（`title` / `description` / `cwd`，只更新有送的欄位） |
+| POST | `/api/cwd` | 檢查目錄是否存在；帶 `create: true` 會建立 |
 | GET | `/uploads/<name>` | 讀取上傳的檔案（圖片直接顯示，其他檔案一律以下載方式回傳） |
 
 ## 專案結構
