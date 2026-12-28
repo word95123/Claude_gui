@@ -9,17 +9,13 @@
 
 ## 畫面
 
-![Claude GUI 主畫面：左側對話列表、中間 Agent 關係圖與對話內容、右側工具面板](docs/assistant.png)
+![Claude GUI 主畫面：左側對話列表、中間 Agent 關係圖與對話內容、右側工具面板](docs/GUI.png)
 
 *圖形模式的主畫面，右側已展開 🧰 工具面板*
 
 - **左側**：對話列表，可新增、切換對話
 - **中間**：上方是 Agent 關係圖，顯示訊息分派給哪個 agent；下方是對話內容與輸入框
-- **右側**：工具面板，包含圖形模式開關、助理（今日摘要）、Claude 用量、ChatGPT 與 Gemini 設定、Plugin 搜尋與安裝
-
-![助理視窗：上方是重點、Email、天氣、JIRA 分類標籤，下方是今天的重點摘要](docs/assistant2.png)
-
-*按「今日摘要」跳出的助理視窗，每個主題一個分類標籤（圖中為範例資料）*
+- **右側**：工具面板，包含圖形模式開關、Claude 用量、ChatGPT 與 Gemini 設定、Plugin 搜尋與安裝
 
 ## 功能
 
@@ -35,7 +31,6 @@
 - 可隨時停止執行中的指令（會結束整個行程樹）
 - 支援深色模式
 - **主題標籤**：新對話畫面可點選主題（LAN、LED、AVSystem…），自動在訊息前加上 `[主題]`
-- **助理**：右側 🧰 工具面板的「今日摘要」，依你寫的內容（email、天氣、JIRA issue…）整理好顯示在彈出視窗，每個主題（輸出的 `##` 標題）一個分類標籤；每天第一次打開會自動整理。只有搜尋類工具，連接器的工具要逐一同意才會使用；email、JIRA 要先在 claude.ai 授權連接器
 - **Claude 用量**：右側 🧰 工具面板顯示 `/usage` 的額度（目前工作階段、本週），開啟面板與每次執行完會自動更新
 
 ## 需求
@@ -221,7 +216,6 @@ server.py  (ThreadingHTTPServer)
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | GET | `/api/config` | 預設工作目錄、claude 路徑、平台 |
-| GET / POST | `/api/assistant` | 助理的設定（`prompt`、`allowed_tools`）與上次的摘要，存在 `history/assistant/` |
 | GET | `/api/agents` | agent 清單（讀自 `agents.json`） |
 | GET | `/api/usage` | Claude 用量，快取 60 秒；`?refresh=1` 強制更新 |
 | GET | `/api/gemini` | Gemini 是否已設定 key、可用模型（不會回傳 key） |
