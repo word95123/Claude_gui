@@ -72,7 +72,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .topic:hover{border-color:var(--accent);color:var(--accent)}
 .m{margin:18px 0}
 .m.user{display:flex;justify-content:flex-end}
-.m.user .bub{background:var(--user);border-radius:16px;padding:10px 16px;max-width:85%;white-space:pre-wrap;word-break:break-word}
+.m.user .bub{background:var(--user);border-radius:16px;padding:10px 16px;max-width:100%;white-space:pre-wrap;word-break:break-word}
 .m.user .imgs{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-bottom:6px}
 .m.user .imgs img{max-height:160px;max-width:240px;border-radius:10px;border:1px solid var(--border);cursor:zoom-in}
 .m.user .wrap{display:flex;flex-direction:column;align-items:flex-end;max-width:85%}
@@ -93,8 +93,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 details.tool{background:var(--tool);border:1px solid var(--border);border-radius:10px;margin:8px 0;font-size:13px}
 details.tool summary{cursor:pointer;padding:7px 12px;color:var(--muted);list-style:none;display:flex;gap:6px;align-items:center;overflow:hidden}
 details.tool summary::-webkit-details-marker{display:none}
-details.tool summary .n{color:var(--text);font-weight:600}
-details.tool summary .a{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:Consolas,monospace}
+details.tool summary .n{color:var(--text);font-weight:600;flex-shrink:0;white-space:nowrap}
+details.tool summary .a{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:Consolas,monospace}
 details.tool .bd{padding:0 12px 10px}
 details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wrap}
 .st{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--muted)}
@@ -480,6 +480,18 @@ const toolArg = (name, inp) => {
 const resultText = r => typeof r === 'string' ? r : Array.isArray(r) ? r.map(x => x.type === 'text' ? x.text : x.type === 'image' ? '[圖片]' : JSON.stringify(x)).join('\n') : JSON.stringify(r, null, 2);
 const clip = (s, n=8000) => s && s.length > n ? s.slice(0,n) + `\n… (省略 ${s.length-n} 字)` : (s || '');
 
+// 一次執行花的 token。只能用 result.usage：續接對話時 modelUsage / total_cost_usd 是整段 session 的累計
+const fmtTok = n => n < 1000 ? String(n) : n < 999950 ? (n/1000).toFixed(1) + 'k' : (n/1e6).toFixed(2) + 'M';
+function tokenInfo(u){
+  if (!u) return null;
+  const inp = u.input_tokens || 0, cw = u.cache_creation_input_tokens || 0, cr = u.cache_read_input_tokens || 0, out = u.output_tokens || 0;
+  const all = inp + cw + cr, total = all + out;
+  if (!total) return null;   // 本機斜線指令沒有呼叫模型
+  const f = n => n.toLocaleString('en-US');
+  return {total: fmtTok(total) + ' tokens',
+          text: `${fmtTok(total)} tokens（輸入 ${fmtTok(all)}${cr ? `，其中快取讀取 ${fmtTok(cr)}` : ''} / 輸出 ${fmtTok(out)}）`,
+          title: `本次執行共 ${f(total)} tokens\n新輸入：${f(inp)}\n快取寫入：${f(cw)}\n快取讀取：${f(cr)}\n輸出：${f(out)}`};
+}
 function renderParts(msg){
   let h = '';
   for (const p of msg.parts){
@@ -493,7 +505,7 @@ function renderParts(msg){
     }
     else if (p.kind === 'term') h += `<div class="term">${esc(p.text) || '<span style="opacity:.5">(無輸出)</span>'}</div>`;
     else if (p.kind === 'error') h += `<div class="err">${esc(p.text)}</div>` + (AUTH_ERR.test(p.text || '') ? AUTH_HINT : '');
-    else if (p.kind === 'meta') h += `<div class="meta">${esc(p.text)}</div>`;
+    else if (p.kind === 'meta') h += `<div class="meta"${p.title ? ` title="${esc(p.title)}"` : ''}>${esc(p.text)}</div>`;
     else if (p.kind === 'route'){
       if (p.failed) h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} 執行失敗，沒有分派</div>`;
       else if (!p.agent) h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} 判斷中…</div>`;
@@ -501,6 +513,7 @@ function renderParts(msg){
       else h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} → <span class="ag">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</span>`
         + (p.fallback ? '<span class="b">預設</span>' : '')
         + (p.duration_ms ? `<span class="meta" style="margin:0">${(p.duration_ms/1000).toFixed(1)}s</span>` : '')
+        + (p.tokens ? `<span class="meta" style="margin:0" title="${esc(p.tokens.title)}">${esc(p.tokens.total)}</span>` : '')
         + (p.reason ? `<span class="why">${esc(p.reason)}</span>` : '')
         + (p.task ? `<span class="why">交辦：${esc(p.task)}</span>` : '') + '</div>';
     }
@@ -1066,7 +1079,7 @@ function handle(ev, c, am, st){
   if (ev.type === 'route'){         // 主要 agent 選好了 (或使用者直接指定)
     Object.assign(st.route || (st.route = am.parts[am.parts.push({kind: 'route'}) - 1]), {
       agent: ev.agent, name: ev.name, icon: ev.icon, reason: ev.reason, task: ev.task,
-      fallback: ev.fallback, duration_ms: ev.duration_ms, direct: !!ev.direct});
+      fallback: ev.fallback, duration_ms: ev.duration_ms, tokens: tokenInfo(ev.usage), direct: !!ev.direct});
     st.agent = ev.agent;
     if (running?.chatId === store.current){
       gReset();
@@ -1119,12 +1132,14 @@ function handle(ev, c, am, st){
     const bits = [];
     if (d.duration_ms) bits.push((d.duration_ms/1000).toFixed(1) + 's');
     if (d.num_turns) bits.push(d.num_turns + ' turns');
-    if (typeof d.total_cost_usd === 'number') bits.push('$' + d.total_cost_usd.toFixed(4));
+    const tk = tokenInfo(d.usage);
+    if (tk) bits.push(tk.text);
+    if (typeof d.total_cost_usd === 'number') bits.push('session 累計 $' + d.total_cost_usd.toFixed(4));
     if (d.permission_denials?.length){
       const names = [...new Set(d.permission_denials.map(x => x.tool_name).filter(Boolean))];
       bits.push(`⚠ ${d.permission_denials.length} 次工具被拒${names.length ? ' (' + names.join(', ') + ')' : ''}，可在上方「權限」改成 acceptEdits / bypassPermissions`);
     }
-    am.parts.push({kind:'meta', text: bits.join(' · ')});
+    am.parts.push({kind:'meta', text: bits.join(' · '), title: tk?.title});
   }
 }
 
@@ -1146,7 +1161,7 @@ $('#lightbox').onclick = () => $('#lightbox').style.display = 'none';
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 7;
+    const SERVER_API = 8;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';

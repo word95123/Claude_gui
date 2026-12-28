@@ -182,7 +182,7 @@ def safe_model(m):
     return m if m and re.match(r"^[\w.\-\[\]]+$", m) else ""
 CONFIG = {"token": None, "cwd": os.getcwd()}
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 7
+API_VERSION = 8
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -965,6 +965,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._sse({"type": "route", "agent": agent["id"], "name": agent.get("name") or agent["id"],
                            "icon": agent.get("icon") or "", "reason": pick["reason"], "task": pick["task"],
                            "fallback": pick["fallback"], "cost": pick["cost"], "duration_ms": pick["duration_ms"],
+                           "usage": pick.get("usage"),
                            "direct": bool(direct)})
                 if run_id in STOPPED:
                     self._sse({"type": "exit", "code": -1})
@@ -1101,7 +1102,7 @@ class Handler(BaseHTTPRequestHandler):
         if model:
             cmd += ["--model", model]
         t0 = time.time()
-        out, cost = b"", None
+        out, cost, usage = b"", None, None
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, creationflags=NO_WINDOW, start_new_session=not IS_WIN)
@@ -1122,6 +1123,7 @@ class Handler(BaseHTTPRequestHandler):
             res = json.loads(out.decode("utf-8", "replace"))
             text = res.get("result") or ""
             cost = res.get("total_cost_usd")
+            usage = res.get("usage")   # 分派本身花的 token，前端會顯示在分派那一列
             if res.get("is_error") and AUTH_ERROR.search(text):
                 # 登入失效時 agent 一定也會失敗，直接回報錯誤，不要假裝「判斷失敗改用預設 agent」
                 return {"error": text.strip()}
@@ -1140,7 +1142,7 @@ class Handler(BaseHTTPRequestHandler):
         fallback = agent is None
         if fallback:   # 判斷失敗 → 交給 router.fallback 指定的 agent，沒有就用最後一個
             agent = by_id.get(router.get("fallback")) or agents[-1]
-        return {"agent": agent, "fallback": fallback, "cost": cost,
+        return {"agent": agent, "fallback": fallback, "cost": cost, "usage": usage,
                 "duration_ms": int((time.time() - t0) * 1000),
                 "reason": str(pick.get("reason") or ("主要 agent 沒有給出有效的判斷，改用預設 agent" if fallback else "")),
                 "task": str(pick.get("task") or "")}
