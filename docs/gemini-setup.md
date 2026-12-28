@@ -4,7 +4,7 @@
 
 1. 關掉目前執行 `server.py` 的視窗，重新執行 `start.bat`，再重新整理網頁。
 2. 到 [Google AI Studio](https://aistudio.google.com/apikey) 登入 Google 帳號，建立並複製 API key。
-3. 在網頁右上角打開 🧰 工具面板，找到「🔑 Gemini」，貼上 key，按「驗證並儲存」。
+3. 點網頁右上角的 MCP 圖示，找到「🔑 Gemini」，貼上 key，按「驗證並儲存」。
 4. 看到「✓ 已設定，可用 N 個 Flash 模型」就完成了。
 
 也可以改用環境變數 `GEMINI_API_KEY`（優先於面板設定的 key，設定後要重啟伺服器）。Docker 請用這個方式。

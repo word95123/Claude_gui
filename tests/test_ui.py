@@ -162,17 +162,21 @@ ok('只有圖片處理用 Gemini 時不顯示分支',ids()===FIX);
 $('#newChat').click();pill().click();menu().find(b=>b.dataset.id==='chatgpt').click();$('#newChat').click();
 ok('選了沒用，開新對話也收回',settings.graphTarget===''&&ids()===FIX);
 AGENTS.agents.find(a=>a.id==='gemini').unavailable='尚未設定 key';pill().click();menu().find(b=>b.dataset.id==='gemini').click();
-ok('Gemini 沒有 key 時帶去設定',settings.toolsOpen&&settings.graphTarget===''&&document.activeElement===$('#gemKey'));
-settings.toolsOpen=false;applySettings();
+ok('Gemini 沒有 key 時帶去設定',settings.mcpOpen&&!settings.toolsOpen&&settings.graphTarget===''&&document.activeElement===$('#gemKey'));
+openPanel('');
 """
 
 # ChatGPT：設定面板的兩種授權方式、模型選單、對話
 GPT_PAGE = r"""
 await W(()=>GPT.mode&&document.activeElement===inp);
-settings.mode='claude';settings.toolsOpen=true;applySettings();
+settings.mode='claude';const shown=()=>['#tools','#mcp'].filter(s=>$(s).offsetWidth).join();
+openPanel('');ok('面板預設可全部關閉',shown()==='');
+$('#toggleTools').click();ok('工具面板沒有 ChatGPT、Gemini',shown()==='#tools'&&!$('#tools #gptCard')&&!$('#tools #gemCard')&&!!$('#tools #pluginCard'),shown());
+$('#toggleMcp').click();ok('MCP 面板有 ChatGPT、Gemini，並取代工具面板',shown()==='#mcp'&&$('#mcp #gptCard').offsetHeight>0&&$('#mcp #gemCard').offsetHeight>0,shown());
+$('#closeMcp').click();ok('可關閉 MCP 面板',shown()==='');openPanel('tools');
 const opts=()=>[...$('#gptModels').children].map(o=>o.value).join();
 ok('沒有 key 時選單帶去設定',opts()==='setup-gpt'&&$('#gptStatus').textContent==='還沒有設定 API key',opts());
-$('#model').value='setup-gpt';$('#model').onchange();ok('游標移到 key 欄位',document.activeElement===$('#gptKey')&&settings.model!=='setup-gpt');
+$('#model').value='setup-gpt';$('#model').onchange();ok('設定授權會打開 MCP 面板',shown()==='#mcp');ok('游標移到 key 欄位',document.activeElement===$('#gptKey')&&settings.model!=='setup-gpt');
 $('#gptKey').value='bad-key-1234567890';$('#gptSave').click();await W(()=>$('#gptStatus').textContent.startsWith('⚠'));
 ok('錯誤的 key 會提示',$('#gptStatus').textContent.includes('無效')&&!$('#gptKey').disabled);
 $('#gptKey').value='good-key-1234567890';$('#gptSave').click();await W(()=>!GPT.problem);
