@@ -224,7 +224,7 @@ def command(cwd, permission, model="", session="", images=()):
     """回傳 (指令, 環境變數)。prompt 由 stdin 送入"""
     why = problem()
     if why:
-        raise CodexError("ChatGPT 還不能使用：%s。請到右側 🤖 ChatGPT 設定" % why)
+        raise CodexError("ChatGPT 還不能使用：%s。請到右上角 MCP 的 🤖 ChatGPT 設定" % why)
     env = _clean_env()
     if mode() == "api":
         env["CODEX_API_KEY"] = key_info()[0]
@@ -319,10 +319,10 @@ class Translator:
 def explain(text):
     low = text.lower()
     if "usage limit" in low or "quota" in low or "rate limit" in low or "429" in low:
-        head = ("ChatGPT 訂閱額度已用完，請等額度重置；要改用 API 計費請到右側 🤖 ChatGPT 切換" if mode() == "subscription"
+        head = ("ChatGPT 訂閱額度已用完，請等額度重置；要改用 API 計費請到右上角 MCP 的 🤖 ChatGPT 切換" if mode() == "subscription"
                 else "OpenAI API 額度已用完或請求太頻繁，請檢查帳單或稍後再試")
     elif "401" in low or "unauthorized" in low or "not logged in" in low or "api key" in low:
-        head = "ChatGPT 授權無效，請到右側 🤖 ChatGPT 重新設定"
+        head = "ChatGPT 授權無效，請到右上角 MCP 的 🤖 ChatGPT 重新設定"
         _status["at"] = 0
     else:
         head = "ChatGPT 執行失敗"

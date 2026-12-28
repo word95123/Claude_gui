@@ -185,11 +185,13 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 #lightbox img{max-width:94vw;max-height:94vh}
 .mdimg{display:block;max-width:min(100%,520px);max-height:420px;border-radius:10px;border:1px solid var(--border);margin:6px 0;cursor:zoom-in}
 .modechip.graph{color:#fff;background:var(--accent);border-color:var(--accent)}
-/* 右側工具面板 */
-#tools{width:310px;background:var(--side);border-left:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;overflow:auto}
-#tools.hide{display:none}
-#tools h3{margin:0;padding:14px 16px 8px;font-size:15px;display:flex;align-items:center}
-#tools h3 .grow{flex:1}
+/* 右側面板：工具、MCP (一次只開一個) */
+#tools,#mcp{width:310px;background:var(--side);border-left:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;overflow:auto}
+#tools.hide,#mcp.hide{display:none}
+#tools h3,#mcp h3{margin:0;padding:14px 16px 8px;font-size:15px;display:flex;align-items:center}
+#tools h3 .grow,#mcp h3 .grow{flex:1}
+.mcpi{width:1em;height:1em;fill:currentColor;vertical-align:-.13em}
+#top .ib.on{background:var(--panel);color:var(--accent)}
 .tcard{margin:6px 12px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
 .tcard.on{border-color:var(--accent)}
 .trow{display:flex;align-items:center;gap:8px}
@@ -304,7 +306,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .route{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;background:var(--tool);border:1px dashed var(--accent);border-radius:10px;padding:7px 12px;margin:6px 0}
 .route .ag{font-weight:600;color:var(--accent)}
 .route .why{color:var(--muted);flex-basis:100%}
-@media (max-width:760px){#side{position:fixed;z-index:5;height:100%}#cwd{width:160px}#tools{position:fixed;right:0;z-index:5;height:100%}}
+@media (max-width:760px){#side{position:fixed;z-index:5;height:100%}#cwd{width:160px}#tools,#mcp{position:fixed;right:0;z-index:5;height:100%}}
 </style>
 </head>
 <body>
@@ -333,6 +335,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       </div>
       <div class="grow"></div>
       <div class="field"><span id="cwdLabel">目錄</span> <input id="cwd" spellcheck="false"></div>
+      <button class="ib" id="toggleMcp" title="MCP：ChatGPT、Gemini 設定" aria-label="MCP"><svg class="mcpi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z"/><path d="M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z"/></svg></button>
       <button class="ib" id="toggleTools" title="工具">🧰</button>
     </div>
     <div id="graphWrap">
@@ -381,6 +384,21 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <div id="usageLimits"></div>
       <details id="usageMore" hidden><summary>完整內容</summary><pre></pre></details>
     </div>
+    <div class="tcard" id="pluginCard">
+      <div class="trow"><span>🧩</span><span class="tt">Plugin</span>
+        <button class="ptab on" data-tab="search">搜尋</button><button class="ptab" data-tab="installed">已安裝</button></div>
+      <div class="tdesc">輸入名稱搜尋 marketplace，再按「安裝」，效果等同 <code>/plugin install 名稱@marketplace</code></div>
+      <form id="plugForm" class="prow">
+        <input id="plugQ" placeholder="例如 frontend-design" spellcheck="false" autocomplete="off">
+        <button class="pbtn" id="plugGo">搜尋</button>
+      </form>
+      <label class="tdesc" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="plugRefresh">先從網路更新 marketplace 目錄（較慢）</label>
+      <div class="tdesc" id="plugStatus"></div>
+      <div id="plugList"></div>
+    </div>
+  </aside>
+  <aside id="mcp">
+    <h3><span class="grow"><svg class="mcpi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z"/><path d="M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z"/></svg> MCP</span><button class="ib" id="closeMcp" title="關閉">✕</button></h3>
     <div class="tcard" id="gptCard">
       <div class="trow"><span>🤖</span><span class="tt">ChatGPT</span>
         <button class="ib" id="gptRefresh" title="重新檢查" style="font-size:14px;padding:2px 6px">⟳</button></div>
@@ -406,18 +424,6 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       </form>
       <div class="tdesc" id="gemStatus"></div>
       <button class="pbtn danger" id="gemRemove" style="margin-top:6px" hidden>移除 key</button>
-    </div>
-    <div class="tcard" id="pluginCard">
-      <div class="trow"><span>🧩</span><span class="tt">Plugin</span>
-        <button class="ptab on" data-tab="search">搜尋</button><button class="ptab" data-tab="installed">已安裝</button></div>
-      <div class="tdesc">輸入名稱搜尋 marketplace，再按「安裝」，效果等同 <code>/plugin install 名稱@marketplace</code></div>
-      <form id="plugForm" class="prow">
-        <input id="plugQ" placeholder="例如 frontend-design" spellcheck="false" autocomplete="off">
-        <button class="pbtn" id="plugGo">搜尋</button>
-      </form>
-      <label class="tdesc" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="plugRefresh">先從網路更新 marketplace 目錄（較慢）</label>
-      <div class="tdesc" id="plugStatus"></div>
-      <div id="plugList"></div>
     </div>
   </aside>
 </div>
@@ -874,7 +880,9 @@ function applySettings(){
     : gem ? '跟 Gemini 聊天，可附圖片或文字檔…' : fam === 'ChatGPT' ? '請 ChatGPT 回答，或在對話目錄處理檔案…' : '輸入訊息，或貼上 / 拖曳圖片、檔案…';
   $('#graphToggle').checked = gr;
   $('#graphCard').classList.toggle('on', gr);
-  $('#tools').classList.toggle('hide', !settings.toolsOpen);
+  for (const [id, btn, open] of [['#tools', '#toggleTools', settings.toolsOpen], ['#mcp', '#toggleMcp', settings.mcpOpen]]){
+    $(id).classList.toggle('hide', !open); $(btn).classList.toggle('on', !!open); $(btn).setAttribute('aria-expanded', !!open);
+  }
   if (settings.toolsOpen) loadUsage();
   const wrap = $('#graphWrap'), wasHidden = wrap.style.display === 'none' || wrap.classList.contains('collapsed');
   wrap.style.display = gr ? '' : 'none';
@@ -936,7 +944,7 @@ async function setGpt(action, body, busy){
   if (err) $('#gptStatus').textContent = '⚠ ' + err;
 }
 function openGptSetup(){
-  settings.toolsOpen = true; saveSettings(); applySettings();
+  openPanel('mcp');
   $('#gptCard').scrollIntoView({block: 'nearest'}); (GPT.mode === 'subscription' ? $('#gptLogin') : $('#gptKey')).focus();
 }
 $('#gptModes').onchange = e => setGpt('mode', {mode: e.target.value});
@@ -971,7 +979,7 @@ async function loadGemini(){
   catch(e){ $('#gemStatus').textContent = '⚠ 讀取失敗：' + e.message; }
 }
 function openGemSetup(){
-  settings.toolsOpen = true; saveSettings(); applySettings();
+  openPanel('mcp');
   $('#gemCard').scrollIntoView({block: 'nearest'}); $('#gemKey').focus();
 }
 async function setGemKey(key){
@@ -1477,8 +1485,11 @@ $('#gCollapse').onclick = () => { settings.graphCollapsed = !settings.graphColla
 let gW = 0;   // 只有寬度改變才重新排版 (排版會改高度，避免無限觸發)
 new ResizeObserver(() => { const w = $('#graphView').clientWidth; if (w && w !== gW && settings.mode === 'graph'){ gW = w; layoutGraph(); } }).observe($('#graphView'));
 $('#graphToggle').onchange =e => { settings.mode = e.target.checked ? 'graph' : 'claude'; saveSettings(); applySettings(); };
-$('#toggleTools').onclick = () => { settings.toolsOpen = !settings.toolsOpen; saveSettings(); applySettings(); };
-$('#closeTools').onclick = () => { settings.toolsOpen = false; saveSettings(); applySettings(); };
+// 右側一次只開一個面板；name 是 'tools'、'mcp' 或 '' (全部關閉)
+function openPanel(name){ settings.toolsOpen = name === 'tools'; settings.mcpOpen = name === 'mcp'; saveSettings(); applySettings(); }
+$('#toggleTools').onclick = () => openPanel(settings.toolsOpen ? '' : 'tools');
+$('#toggleMcp').onclick = () => openPanel(settings.mcpOpen ? '' : 'mcp');
+$('#closeTools').onclick = $('#closeMcp').onclick = () => openPanel('');
 $('#pm').onchange = () => { settings.pm = $('#pm').value; saveSettings(); };
 $('#model').onchange = () => {
   if ($('#model').value === 'setup-gemini') return openGemSetup();   // 還沒有 key，模型維持原本的選擇

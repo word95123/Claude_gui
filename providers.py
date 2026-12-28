@@ -83,7 +83,7 @@ def _error_text(raw):
 def _explain(code, detail):
     low = detail.lower()
     if code in (401, 403) or "api key" in low:
-        head = "Gemini API key 無效或沒有權限，請到右側 🔑 Gemini 重新設定"
+        head = "Gemini API key 無效或沒有權限，請到右上角 MCP 的 🔑 Gemini 重新設定"
     elif code == 429:
         head = ("這個模型在免費方案沒有額度，請改選其他 Flash 模型" if "limit: 0" in low
                 else "Gemini 額度已用完或請求太頻繁，請稍後再試或換一個模型")
@@ -218,7 +218,7 @@ class ApiRun:
         讀取放在另一條執行緒：就算 Google 還沒回應，按停止也能立刻結束。"""
         key = key_info()[0]
         if not key:
-            raise ProviderError("還沒有設定 Gemini API key，請到右側 🔑 Gemini 設定")
+            raise ProviderError("還沒有設定 Gemini API key，請到右上角 MCP 的 🔑 Gemini 設定")
         q = queue.Queue()
 
         def reader():

@@ -15,7 +15,7 @@
 
 - **左側**：對話列表，可新增、切換對話
 - **中間**：上方是 Agent 關係圖，顯示訊息分派給哪個 agent；下方是對話內容與輸入框
-- **右側**：工具面板，包含圖形模式開關、助理（今日摘要）、Claude 用量、ChatGPT 與 Gemini 設定、Plugin 搜尋與安裝
+- **右側**：工具面板，包含圖形模式開關、助理（今日摘要）、Claude 用量、Plugin 搜尋與安裝；旁邊的 MCP 圖示是 ChatGPT 與 Gemini 設定
 
 ![助理視窗：上方是重點、Email、天氣、JIRA 分類標籤，下方是今天的重點摘要](docs/assistant2.png)
 
@@ -144,7 +144,7 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 上方「模型」選單可以改用 Gemini 聊天（純聊天，不能改檔或執行指令；可附圖片與文字類檔案）。
 
 1. 到 [Google AI Studio](https://aistudio.google.com/apikey) 取得 API key
-2. 打開右側 🧰 工具面板的「🔑 Gemini」貼上 key，驗證成功後會存到 `gemini_key.txt`（明文，已加入 `.gitignore`），圖片處理 agent 也會共用。Docker 請改用環境變數 `GEMINI_API_KEY`
+2. 點右上角的 MCP 圖示，在「🔑 Gemini」貼上 key，驗證成功後會存到 `gemini_key.txt`（明文，已加入 `.gitignore`），圖片處理 agent 也會共用。Docker 請改用環境變數 `GEMINI_API_KEY`
 3. 在「模型」選單選擇 Gemini 模型。選單只列 Flash 系列；免費額度以 AI Studio 顯示為準
 
 Claude 與 Gemini 之間切換會開新對話。訊息、附件與同一對話的先前內容會送到 Google，請勿傳送機密資料。
@@ -158,7 +158,7 @@ Claude 與 Gemini 之間切換會開新對話。訊息、附件與同一對話�
 「模型」選單的 ChatGPT 群組，以及圖形模式的「🤖 ChatGPT」agent，都透過官方 [Codex CLI](https://developers.openai.com/codex/cli) 在對話目錄執行，可以讀檔、改檔。
 
 1. 安裝 Codex CLI：`winget install OpenAI.Codex`，然後重新啟動伺服器
-2. 打開右側 🧰 工具面板的「🤖 ChatGPT」，選擇授權方式：
+2. 點右上角的 MCP 圖示，在「🤖 ChatGPT」選擇授權方式：
    - **API key**：按用量計費，存到 `openai_key.txt`（明文，已加入 `.gitignore`）；也可以用環境變數 `OPENAI_API_KEY`
    - **ChatGPT 訂閱**：按「登入 ChatGPT」，在瀏覽器完成官方登入
 3. 在「模型」選單選擇 GPT
