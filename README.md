@@ -25,6 +25,7 @@
 - 可隨時停止執行中的指令（會結束整個行程樹）
 - 支援深色模式
 - **主題標籤**：新對話畫面可點選主題（LAN、LED、AVSystem…），自動在訊息前加上 `[主題]`
+- **助理**：右側 🧰 工具面板的「今日摘要」，依你寫的內容（email、天氣、JIRA issue…）整理好顯示在彈出視窗，每個主題（輸出的 `##` 標題）一個分類標籤；每天第一次打開會自動整理。只有搜尋類工具，連接器的工具要逐一同意才會使用；email、JIRA 要先在 claude.ai 授權連接器
 - **Claude 用量**：右側 🧰 工具面板顯示 `/usage` 的額度（目前工作階段、本週），開啟面板與每次執行完會自動更新
 
 ## 需求
@@ -169,6 +170,7 @@ server.py  (ThreadingHTTPServer)
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | GET | `/api/config` | 預設工作目錄、claude 路徑、平台 |
+| GET / POST | `/api/assistant` | 助理的設定（`prompt`、`allowed_tools`）與上次的摘要，存在 `history/assistant/` |
 | GET | `/api/agents` | agent 清單（讀自 `agents.json`） |
 | GET | `/api/usage` | Claude 用量，快取 60 秒；`?refresh=1` 強制更新 |
 | POST | `/api/chat` | 執行一輪對話 / 指令，回傳 SSE 串流 |

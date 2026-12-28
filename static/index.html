@@ -38,6 +38,28 @@ button,input,select,textarea{font:inherit;color:inherit}
 .ci .sk{font-size:11px;color:var(--accent)}
 /* 對話設定彈窗 */
 #metaDlg{border:1px solid var(--border);border-radius:14px;background:var(--panel);color:var(--text);padding:0;width:min(560px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#asDlg{border:1px solid var(--border);border-radius:14px;background:var(--panel);color:var(--text);padding:0;width:min(720px,94vw);max-height:86vh;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+#asDlg::backdrop{background:rgba(0,0,0,.45)}
+#asDlg[open]{display:flex;flex-direction:column}
+#asDlg header{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--border)}
+#asDlg header b{font-size:16px}
+#asDlg header .meta{flex:1;margin:0}
+#asTabs{display:flex;gap:6px;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--border)}
+#asTabs[hidden]{display:none}
+#asTabs button{border:1px solid var(--border);background:transparent;color:var(--text);border-radius:999px;padding:4px 13px;font-size:13px;cursor:pointer}
+#asTabs button:hover{border-color:var(--accent)}
+#asTabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#asBody{padding:6px 18px 14px;overflow:auto;flex:1;min-height:120px}
+#asBody h2{font-size:16px}
+.asdeny{border:1px solid var(--accent);border-radius:10px;padding:8px 12px;margin:10px 0;font-size:13px}
+.asdeny div{display:flex;align-items:center;gap:8px;margin-top:6px}
+.asdeny code{flex:1;word-break:break-all;font-size:12px}
+#asCfg{border-top:1px solid var(--border);padding:12px 18px 14px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+#asCfg[hidden]{display:none}
+#asCfg textarea{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:14px;min-height:130px;resize:vertical;line-height:1.5}
+#asTools{display:flex;gap:6px;flex-wrap:wrap}
+#asTools span{border:1px solid var(--border);border-radius:12px;padding:2px 8px;font-size:12px}
+#asTools button{border:0;background:none;cursor:pointer;color:var(--muted);padding:0 0 0 4px}
 #metaDlg::backdrop{background:rgba(0,0,0,.45)}
 #metaDlg form{display:flex;flex-direction:column;gap:10px;padding:18px 20px}
 #metaDlg h3{margin:0 0 2px;font-size:16px}
@@ -293,6 +315,10 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <div class="tdesc">輸入的提示詞先交給「主要 agent」判斷，再分派給最適合的 agent 處理。agent 定義在 <code>agents.json</code>。</div>
     </div>
     <div class="gnote" id="graphPanel">開啟後主畫面上方會出現 Agent 關係圖。每個 agent 各自保有對話記憶；修改 agents.json 後重新整理即可。</div>
+    <div class="tcard" id="asCard">
+      <div class="trow"><span>🛎️</span><span class="tt">助理</span><button class="pbtn" id="asOpen">今日摘要</button></div>
+      <div class="tdesc">寫下想知道的資訊（例如 email、天氣、JIRA issue），點一下就會整理好顯示在視窗。</div>
+    </div>
     <div class="tcard" id="usageCard">
       <div class="trow">
         <span>📈</span><span class="tt">Claude 用量</span>
@@ -317,6 +343,22 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
   </aside>
 </div>
 <div id="lightbox"><img></div>
+<dialog id="asDlg">
+  <header><span>🛎️</span><b>助理</b><span class="meta" id="asAt"></span>
+    <button class="pbtn" id="asRun">重新整理</button>
+    <button class="ib" id="asEdit" title="設定想知道的資訊">⚙</button>
+    <button class="ib" id="asClose" title="關閉">✕</button></header>
+  <div id="asTabs" role="tablist" hidden></div>
+  <div id="asBody" class="as"></div>
+  <div id="asCfg" hidden>
+    <label for="asPrompt">想知道的資訊</label>
+    <textarea id="asPrompt" maxlength="20000"></textarea>
+    <div>可以使用的工具 <span class="tdesc">（需要其他工具時，整理完會列出來讓你決定）</span></div>
+    <div id="asTools"></div>
+    <div class="tdesc">email、JIRA 要先在 claude.ai 的連接器設定授權（Gmail、Atlassian 等），助理才讀得到。</div>
+    <div><button class="pbtn" id="asSave">儲存並整理</button></div>
+  </div>
+</dialog>
 <dialog id="metaDlg">
   <form method="dialog">
     <h3>對話設定</h3>
@@ -442,6 +484,23 @@ function inline(s){
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
   return s.replace(/\u0000(\d+)\u0000/g, (_,i) => '<code>' + esc(codes[i]) + '</code>');
 }
+// 清單 (支援縮排的巢狀清單)。回傳 {html, i}，i 是清單後的下一行
+function mdList(lines, i){
+  const RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)/, width = s => s.replace(/\t/g, '    ').length;
+  const first = lines[i].match(RE), base = width(first[1]), ord = /\d/.test(first[2]), items = [];
+  while (i < lines.length){
+    const m = lines[i].match(RE), last = items[items.length-1];
+    if (m){
+      if (last && width(m[1]) >= base + 2){ const r = mdList(lines, i); last.sub += r.html; i = r.i; continue; }
+      if (last && (width(m[1]) < base || /\d/.test(m[2]) !== ord)) break;
+      items.push({text: m[3], sub: ''});
+    } else if (last && /^\s{2,}\S/.test(lines[i]) && !/^\s*```/.test(lines[i])) last.text += ' ' + lines[i].trim();
+    else break;
+    i++;
+  }
+  const n = parseInt(first[2]), tag = ord ? 'ol' : 'ul';   // 清單被空行或程式碼隔開時，編號接續下去
+  return {html: `<${tag}${ord && n !== 1 ? ` start="${n}"` : ''}>` + items.map(x => `<li>${inline(x.text)}${x.sub}</li>`).join('') + `</${tag}>`, i};
+}
 function md(src){
   const out = []; const lines = src.split('\n'); let i = 0;
   while (i < lines.length){
@@ -467,16 +526,7 @@ function md(src){
       const buf = []; while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/,''));
       out.push('<blockquote>' + md(buf.join('\n')) + '</blockquote>'); continue;
     }
-    const li = l.match(/^\s*([-*+]|\d+[.)])\s+/);
-    if (li){
-      const ord = /\d/.test(li[1]); const items = [];
-      while (i < lines.length){
-        const m = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)/);
-        if (m) items.push(m[2]); else if (/^\s{2,}\S/.test(lines[i]) && items.length) items[items.length-1] += ' ' + lines[i].trim(); else break;
-        i++;
-      }
-      out.push((ord?'<ol>':'<ul>') + items.map(x => '<li>'+inline(x)+'</li>').join('') + (ord?'</ol>':'</ul>')); continue;
-    }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)){ const r = mdList(lines, i); out.push(r.html); i = r.i; continue; }
     const buf = [];
     while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^\s*(```|#{1,4}\s|>|[-*+]\s|\d+[.)]\s|\|)/.test(lines[i])) buf.push(lines[i++]);
     if (!buf.length) buf.push(lines[i++]);
@@ -1069,6 +1119,21 @@ async function stop(){
   running.ctrl.abort();
 }
 
+// 讀取 /api/chat 的 SSE：每個事件呼叫 onEvent，每收到一段資料後呼叫 onChunk
+async function readEvents(res, onEvent, onChunk){
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+  while (true){
+    const {value, done} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream: true});
+    let k;
+    while ((k = buf.indexOf('\n\n')) >= 0){
+      const chunk = buf.slice(0, k); buf = buf.slice(k + 2);
+      if (chunk.startsWith('data: ')) onEvent(JSON.parse(chunk.slice(6)));
+    }
+    onChunk();
+  }
+}
 async function send(){
   if (cwdChange && !(await cwdChange) || running) return;   // 目錄沒改成功就先不要執行
   const text = inp.value.trim();
@@ -1111,18 +1176,7 @@ async function send(){
       const j = await res.json().catch(() => ({error: res.statusText}));
       throw new Error(j.error || ('HTTP ' + res.status));
     }
-    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
-    while (true){
-      const {value, done} = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, {stream: true});
-      let k;
-      while ((k = buf.indexOf('\n\n')) >= 0){
-        const chunk = buf.slice(0, k); buf = buf.slice(k + 2);
-        if (chunk.startsWith('data: ')) handle(JSON.parse(chunk.slice(6)), c, am, st);
-      }
-      updateMsg(am);
-    }
+    await readEvents(res, ev => handle(ev, c, am, st), () => updateMsg(am));
   } catch(e){
     if (e.name === 'AbortError') am.parts.push({kind:'meta', text:'⏹ 已停止'});
     else am.parts.push({kind:'error', text: String(e.message || e)});
@@ -1223,13 +1277,144 @@ function handle(ev, c, am, st){
     const tk = tokenInfo(d.usage);
     if (tk) bits.push(tk.text);
     if (typeof d.total_cost_usd === 'number') bits.push('session 累計 $' + d.total_cost_usd.toFixed(4));
-    if (d.permission_denials?.length){
+    if (d.permission_denials?.length && !am.assistant){   // 助理視窗有自己的同意按鈕
       const names = [...new Set(d.permission_denials.map(x => x.tool_name).filter(Boolean))];
       bits.push(`⚠ ${d.permission_denials.length} 次工具被拒${names.length ? ' (' + names.join(', ') + ')' : ''}，可在上方「權限」改成 acceptEdits / bypassPermissions`);
     }
     am.parts.push({kind:'meta', text: bits.join(' · '), title: tk?.title});
   }
 }
+
+// ---------- 助理 (個人化摘要) ----------
+const AS_EXAMPLE = `幫我整理以下資訊：
+1. 今天收到的 email：列出需要我回覆或處理的，其他的簡短帶過
+2. 今天的天氣：台北（請改成你的城市），是否需要帶傘
+3. 指派給我的 JIRA issue：依優先順序列出未完成的，標出快到期的`;
+let AS = null, asRunning = null, asDenied = [];   // AS：伺服器上的設定與上次結果
+const asPost = async body => { AS = await apiJson('/api/assistant', {method: 'POST', body: JSON.stringify(body)}); };
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+// 依 ## 標題把摘要分成一個主題一個分類；標題前的文字併入第一個。沒有標題就不分類
+function asTopics(text){
+  const list = []; let pre = [], fence = false;
+  for (const l of text.split('\n')){
+    if (/^\s*```/.test(l)) fence = !fence;
+    const h = !fence && l.match(/^##\s+(.+)/);
+    if (h) list.push({title: h[1].replace(/[*`#]/g, '').trim(), lines: []});
+    else (list.length ? list[list.length-1].lines : pre).push(l);
+  }
+  if (list.length && pre.join('').trim()) list[0].lines.unshift(...pre, '');
+  const short = t => t.title.replace(/\s*[（(].*$/, '') || t.title;   // 「JIRA（未完成 10 件）」→「JIRA」；簡稱重複就用全名
+  return list.map(t => ({title: t.title, body: t.lines.join('\n'), label: list.some(o => o !== t && short(o) === short(t)) ? t.title : short(t)}));
+}
+const AS_ICONS = [[/重點|總覽|摘要/, '⭐'], [/mail|信/i, '✉️'], [/天氣|氣象|weather/i, '🌤️'], [/jira|issue|工單/i, '📋'], [/行事曆|日曆|會議|行程|calendar/i, '📅'], [/新聞|news/i, '📰']];
+let asTab = '', asFoot = null;   // asTab：目前分類的名稱 (重新整理後留在同一類)；asFoot：這次執行的時間與 token
+function asRenderLast(b, text){
+  const topics = asTopics(text), bar = $('#asTabs');
+  bar.hidden = topics.length < 2;
+  if (bar.hidden) b.innerHTML = md(text);
+  else {
+    const now = topics.find(t => t.label === asTab) || topics[0];
+    bar.innerHTML = '';
+    for (const t of topics){
+      const x = document.createElement('button');
+      x.textContent = ((AS_ICONS.find(([re]) => re.test(t.label)) || [0, '📌'])[1]) + ' ' + t.label;
+      x.title = t.title; x.className = t === now ? 'on' : '';
+      x.setAttribute('role', 'tab'); x.setAttribute('aria-selected', t === now);
+      x.onclick = () => { asTab = t.label; asRender(); b.scrollTop = 0; };
+      bar.appendChild(x);
+    }
+    b.innerHTML = (now.title !== now.label ? `<h2>${inline(now.title)}</h2>` : '') + md(now.body);
+  }
+  if (asFoot) b.insertAdjacentHTML('beforeend', renderParts({parts: [asFoot]}));
+}
+function asRender(am){
+  const b = $('#asBody'), last = AS?.last;
+  $('#asRun').textContent = asRunning ? '■ 停止' : '重新整理';
+  $('#asAt').textContent = asRunning ? '整理中…' : last ? '更新於 ' + new Date(last.at).toLocaleString() : '';
+  $('#asTabs').hidden = true;
+  if (am) b.innerHTML = renderParts(am);
+  else if (last) asRenderLast(b, last.text);
+  else b.innerHTML = '<p class="meta">還沒有摘要。寫下想知道的資訊後，按「儲存並整理」。</p>';
+  if (!asRunning && asDenied.length){
+    const box = document.createElement('div'); box.className = 'asdeny';
+    box.textContent = '助理想使用以下工具，但還沒有得到你的同意：';
+    for (const t of asDenied){
+      const row = document.createElement('div');
+      // 名稱看起來不是單純讀取的，提醒使用者
+      const risky = !/(^|_)(search|get|list|read|fetch|view|query|lookup)|^Web/i.test(t.split('__').pop());
+      row.innerHTML = `<code>${esc(t)}</code>${risky ? '<span style="color:var(--err)">⚠ 可能會修改資料</span>' : ''}<button class="pbtn">允許</button>`;
+      row.querySelector('button').onclick = async () => {
+        try { await asPost({allowed_tools: [...AS.allowed_tools, t]}); } catch(e){ alert('儲存失敗: ' + e.message); return; }
+        asDenied = asDenied.filter(x => x !== t); asTools();
+        if (asDenied.length) row.remove(); else box.textContent = '已允許，按「重新整理」就會使用。';
+      };
+      box.appendChild(row);
+    }
+    b.prepend(box);
+  }
+}
+function asTools(){
+  const el = $('#asTools'); el.innerHTML = AS.allowed_tools.length ? '' : '<span>（沒有）</span>';
+  for (const t of AS.allowed_tools){
+    const s = document.createElement('span'); s.innerHTML = `${esc(t)}<button title="取消允許">✕</button>`;
+    s.querySelector('button').onclick = async () => {
+      try { await asPost({allowed_tools: AS.allowed_tools.filter(x => x !== t)}); } catch(e){ alert('儲存失敗: ' + e.message); }
+      asTools();
+    };
+    el.appendChild(s);
+  }
+}
+async function asRun(){
+  if (asRunning) return;
+  const am = {role: 'assistant', parts: [], live: true, assistant: true};
+  const c = {mode: 'claude', messages: []};   // 不屬於任何對話，只是借用 handle() 解析事件
+  const st = {textByMsg: {}, deltaMsgs: new Set(), curText: null, tools: {}, term: null};
+  const run = asRunning = {runId: uid() + uid(), ctrl: new AbortController()};
+  asDenied = []; asFoot = null; asRender(am);
+  let ok = false, stopped = false;
+  try {
+    const res = await fetch('/api/chat', {method: 'POST', headers: H, signal: run.ctrl.signal,
+      body: JSON.stringify({run_id: run.runId, mode: 'assistant', model: settings.model || ''})});
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
+    await readEvents(res, ev => {
+      const d = ev.type === 'claude' && ev.data.type === 'result' ? ev.data : null;
+      if (d){ ok = !d.is_error && !!d.result; asDenied = [...new Set((d.permission_denials || []).map(x => x.tool_name).filter(Boolean))]; }
+      handle(ev, c, am, st);
+    }, () => asRender(am));
+    if (ok) AS = await apiJson('/api/assistant');
+  } catch(e){
+    ok = false; stopped = e.name === 'AbortError';
+    if (!stopped) am.parts.push({kind: 'error', text: String(e.message || e)});
+  }
+  am.live = false; asRunning = null;
+  if (ok) asFoot = am.parts.filter(p => p.kind === 'meta').pop() || null;
+  asRender(ok || stopped ? null : am);   // 成功：只顯示最後的摘要，不顯示過程；停止：回到上次的摘要
+}
+$('#asOpen').onclick = async () => {
+  if (!asRunning){
+    try { AS = await apiJson('/api/assistant'); } catch(e){ alert('讀取助理設定失敗: ' + e.message); return; }
+    $('#asPrompt').value = AS.prompt || AS_EXAMPLE;
+    $('#asCfg').hidden = !!AS.prompt;
+    asTools(); asRender();
+  }
+  $('#asDlg').showModal();
+  // 今天還沒整理過就自動開始；整理過就直接顯示，不重複花 token
+  if (!asRunning && AS.prompt && !(AS.last && sameDay(AS.last.at, Date.now()))) asRun();
+};
+$('#asRun').onclick = async () => {
+  if (!asRunning){ if (AS?.prompt) asRun(); else $('#asCfg').hidden = false; return; }
+  const r = asRunning;
+  await fetch('/api/stop', {method: 'POST', headers: H, body: JSON.stringify({run_id: r.runId})}).catch(() => {});
+  r.ctrl.abort();
+};
+$('#asSave').onclick = async () => {
+  if (asRunning){ alert('正在整理中，請先停止或等它完成'); return; }
+  try { await asPost({prompt: $('#asPrompt').value}); } catch(e){ alert('儲存失敗: ' + e.message); return; }
+  if (!AS.prompt){ alert('請先寫下想知道的資訊'); return; }
+  $('#asCfg').hidden = true; asRun();
+};
+$('#asEdit').onclick = () => { $('#asCfg').hidden = !$('#asCfg').hidden; };
+$('#asClose').onclick = () => $('#asDlg').close();
 
 // ---------- misc ----------
 document.addEventListener('click', e => {
@@ -1255,7 +1440,7 @@ function askToken(){
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 9;
+    const SERVER_API = 10;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';
