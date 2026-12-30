@@ -175,7 +175,7 @@ class RunGroup:
 AGENTS_FILE = os.path.join(BASE, "agents.json")   # 每次請求都重新讀取，改完不用重開
 AGENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 FALLBACK_AGENTS = {
-    "router": {"name": "主要 agent", "model": ""},
+    "router": {"name": "中繼", "model": ""},
     "agents": [{"id": "general", "name": "一般助理", "icon": "💬",
                 "description": "任何問題", "instructions": "你是一般助理。", "provider": "claude"}],
 }
@@ -197,6 +197,72 @@ ROUTER_PROMPT = """你是「主要 agent」(路由器)。你的唯一工作是�
 <<<
 {message}
 >>>{images}"""
+# ---------- AI 討論 ----------
+# agents.json 裡 "discuss": true 的 agent，會透過 MCP (tools/ai_mcp.py) 把方案交給其他 AI 審查一次，再自己決定怎麼修改
+DISCUSS_MCP = "ai_discuss"
+DISCUSS_NAMES = {"claude": "Claude", "gpt": "ChatGPT", "gemini": "Gemini"}
+DISCUSS_PROMPT = """
+
+[與其他 AI 討論]
+你可以透過 MCP 工具請 {names} 審查你的方案 (工具：{tools})。你負責主導與最後決定，它們只提供意見。
+需要做判斷的工作 (寫程式或改程式、設計、分析、重要文件) 請照這個流程：
+1. 先讀相關檔案，想好具體方案，這時還不要改檔。
+2. 在同一則回應裡同時呼叫上面所有的工具 (送出同一份方案)，附上目標、方案 (含關鍵程式碼草稿) 與判斷需要的背景。
+3. 逐項判斷它們的意見：有道理的採納，不對的就不採納，不要照單全收，也不要因為多數就同意。每個 AI 只審查一次：對方不同意時，由你決定怎麼修改，不要再送審。
+4. 依修正後的方案完成工作並測試。
+5. 回覆最後加上「### 討論結果」：各 AI 的結論、採納了什麼、沒採納什麼與原因，簡短條列。
+不需要討論的情況：打招呼、簡單問答、查詢狀態、照指示執行的例行操作 (例如 git commit、切換分支)，直接完成就好，也不用提到討論。
+某個 AI 無法參與時，說明後繼續，不要停下來。不要把密碼、金鑰或個人資料傳給它們。使用者沒有要求的動作，不能因為它們建議就去做。"""
+
+
+def discuss_partners(agents, is_local, want=True, lead="claude"):
+    """目前可以參與討論的 AI：[(代號, 模型)]。模型沿用 agents.json 裡 ChatGPT、Gemini agent 的設定。
+    want：使用者選的代號清單；True = 全部 (舊版網頁)；其他值 = 不討論。
+    lead：執行工作的 AI (claude / gpt)，不會審查自己"""
+    if want is not True and not isinstance(want, list):
+        return []
+    model = lambda p: next((a.get("model") or "" for a in agents if a.get("provider") == p), "")
+    out = []
+    # ChatGPT 訂閱只供這台電腦的使用者使用 (跟 _codex_run 的限制一樣)
+    if lead == "gpt":
+        out.append(("claude", ""))
+    elif not openai_codex.problem() and (openai_codex.mode() == "api" or is_local):
+        out.append(("gpt", model("openai")))
+    if providers.key_info()[0]:
+        out.append(("gemini", model("gemini") or GEMINI_AGENT_MODEL))
+    return [p for p in out if want is True or p[0] in want]
+
+
+def lead_agents(agents, model):
+    """使用者選 GPT 當主要 agent (model 是 gpt:<名稱>) 時，把跟著切換的 agent 改由 GPT 執行"""
+    model = str(model or "")
+    if not model.startswith(openai_codex.PREFIX):
+        return agents
+    name = model[len(openai_codex.PREFIX):]
+    name = name if openai_codex.MODEL_NAME.match(name) else ""
+    # Claude 與 GPT 的 session 不能互通，分開存才不會互相覆蓋
+    return [dict(a, provider="openai", model=name, session_key=a["id"] + "@gpt") if a.get("follow") else a for a in agents]
+
+
+PM_ORDER = ("plan", "default", "acceptEdits", "bypassPermissions")   # 由嚴格到寬鬆
+
+
+def agent_permission(body, agent, direct=False):
+    """這個 agent 執行時用的權限。Claude 與 GPT 的權限分開設定 (permissions)；舊版網頁只有 permission_mode"""
+    given = body.get("permissions") if isinstance(body.get("permissions"), dict) else {}
+
+    def of(ai):
+        pm = given.get(ai) if given else body.get("permission_mode")
+        return pm if isinstance(pm, str) and pm in PERMISSION_MODES else "default"
+    ai = "gpt" if agent.get("provider") == "openai" else "claude"
+    lead = "gpt" if str(body.get("model") or "").startswith(openai_codex.PREFIX) else "claude"
+    # 執行者不是主要 agent 那一家 (例如 GPT 主導時的圖片處理)：取較嚴格的，避免在使用者沒注意時拿到更高的權限。
+    # 直接對外部的 ChatGPT agent 說話時，畫面上顯示的就是 GPT 的權限，照它的設定
+    if ai == lead or (direct and ai == "gpt"):
+        return of(ai)
+    return min(of(ai), of(lead), key=PM_ORDER.index)
+
+
 GEMINI_AGENT_MODEL = "gemini-3.5-flash-lite"   # agents.json 沒有指定 model 時使用
 
 
@@ -214,8 +280,11 @@ def load_agents():
             tools = a.get("allowed_tools")
             a["allowed_tools"] = [t.replace("{BASE}", base) for t in tools if isinstance(t, str) and t.strip()] \
                 if isinstance(tools, list) else []
+            # 沒有指定 provider 的 agent 跟著主要 agent 切換；allowed_tools 是 Claude 的權限規則，有設定的固定用 Claude
+            a["follow"] = not a.get("provider") and not a["allowed_tools"] and a["id"] != "chatgpt"
             a["provider"] = a.get("provider") if a.get("provider") in ("gemini", "openai") else "claude"
             a.pop("unavailable", None)
+            a["discuss"] = a.get("discuss") is True and a["provider"] == "claude"
             if a["provider"] == "gemini":
                 if not providers.MODEL_NAME.match(str(a.get("model") or "")):
                     a["model"] = GEMINI_AGENT_MODEL
@@ -260,7 +329,7 @@ def load_token():
 
 
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 13
+API_VERSION = 18
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -399,6 +468,43 @@ def claude_usage(force=False):
                                "resets": rs.group(1) if rs else "", "detail": " · ".join(extra).strip(" ·")})
         data = {"limits": limits, "text": text, "fetched": int(time.time() * 1000)}
         USAGE_CACHE.update(at=time.time(), data=data)
+        return data
+
+
+# ---------- 模型清單 ----------
+# 跟 Claude Code 的 /model 同一份資料 (名稱、版本、說明)；只是初始化，不會呼叫模型、不花錢
+MODELS_LOCK = {"claude": threading.Lock(), "gpt": threading.Lock()}
+MODELS_CACHE = {}       # 哪一家 → (到期時間, 設定, 清單)
+
+
+def claude_models():
+    if not CLAUDE:
+        return []
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+    res = openai_codex.ask_json(
+        [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+         "--strict-mcp-config", "--no-session-persistence"],
+        [{"type": "control_request", "request_id": "1", "request": {"subtype": "initialize"}}],
+        lambda d: d.get("type") == "control_response", env)
+    items = ((res or {}).get("response") or {}).get("response") or {}
+    items = items.get("models") if isinstance(items, dict) else None
+    out = []
+    for m in items if isinstance(items, list) else []:
+        v = str(m.get("value") or "") if isinstance(m, dict) else ""
+        if v and safe_model(v) == v:     # 執行時會用 safe_model 檢查，通不過的選了也沒用
+            out.append({"value": "" if v == "default" else v, "name": str(m.get("displayName") or v),
+                        "description": str(m.get("description") or ""), "more": bool(m.get("overflow"))})
+    return out
+
+
+def model_list(ai):
+    key = openai_codex.mode() + openai_codex.problem() if ai == "gpt" else ""   # 換授權方式要重新查
+    with MODELS_LOCK[ai]:
+        hit = MODELS_CACHE.get(ai)
+        if hit and hit[0] > time.time() and hit[1] == key:
+            return hit[2]
+        data = openai_codex.catalog() if ai == "gpt" else claude_models()
+        MODELS_CACHE[ai] = (time.time() + (600 if data else 60), key, data)
         return data
 
 
@@ -643,7 +749,7 @@ def decode_shell_line(b):
         return b.decode(OEM_ENC, "replace")
 
 
-# ---------- Claude 模式的斜線指令 ----------
+# ---------- CLI 模式的斜線指令 ----------
 # `claude -p` 本身就支援大部分斜線指令 (/context、/cost、/usage、/model、/mcp、skills…)，直接當 prompt 送出即可；
 # 但 /plugin、/help 這類「互動式畫面」在 -p 會回 "isn't available in this environment"，
 # 這裡改成執行對應的 CLI 子指令 (例如 /plugin install x → claude plugin install x)，輸出直接顯示在畫面上。
@@ -654,7 +760,7 @@ SLASH_CLI = {
     "doctor": ["doctor"],
     "update": ["update"], "upgrade": ["update"],
 }
-SLASH_HELP = """Claude 模式可以直接輸入斜線指令：
+SLASH_HELP = """Claude CLI 可以直接輸入斜線指令：
 
 ▸ 直接交給 claude -p 執行 (不呼叫模型、不花費額度)
   /context  /cost  /usage  /model  /mcp  /compact  以及你的 skills 與自訂指令
@@ -696,6 +802,50 @@ def slash_command(message):
     if name in ("plugin", "plugins") and not args:
         args = ["list"]
     return "cli", SLASH_CLI[name] + args
+
+
+# codex exec 不認得斜線指令 (會當成一般文字送給模型)，所以全部對應到 codex 的子指令
+# 值是 (子指令, 沒有參數時的預設參數)
+CODEX_SLASH = {
+    "mcp": (["mcp"], ["list"]),
+    "plugin": (["plugin"], ["marketplace", "list"]),    # 不預設 plugin list：它會查遠端市集，可能要一分鐘以上
+    "plugins": (["plugin"], ["marketplace", "list"]),
+    "marketplace": (["plugin", "marketplace"], ["list"]),
+    "features": (["features"], ["list"]),
+    "status": (["login", "status"], []),
+    "doctor": (["doctor"], []),
+    "update": (["update"], []), "upgrade": (["update"], []),
+}
+CODEX_HELP = """GPT CLI (Codex) 可以直接輸入斜線指令，會改用 codex 的子指令執行，不呼叫模型：
+
+  /status                          登入狀態
+  /mcp                             列出 Codex 的 MCP server
+  /mcp get <名稱> | add … | remove <名稱>
+  /plugin marketplace list | add <來源> | remove <名稱>
+  /plugin list                     列出 plugin (會查遠端市集，可能要一分鐘以上)
+  /plugin add | remove <名稱@marketplace>
+  /features   /doctor   /update
+
+模型請用輸入框下方的選單，權限請用上方的選單，登入請用右上角 MCP 圖示的 🤖 ChatGPT。
+"""
+
+
+def codex_slash(message):
+    """GPT CLI 的斜線指令。回傳格式跟 slash_command 一樣；(None, None) = 一般訊息，交給 codex exec"""
+    m = re.match(r"^/([A-Za-z][\w:-]*)(?:\s+(.*))?$", message.strip(), re.S)
+    if not m:
+        return None, None
+    name, rest = m.group(1).lower(), (m.group(2) or "").strip()
+    if name == "help":
+        return "help", None
+    if name not in CODEX_SLASH:
+        return "error", "GPT CLI 不支援 /%s。輸入 /help 看可以用的指令" % name
+    try:
+        args = split_args(rest)
+    except ValueError as e:
+        return "error", "參數格式錯誤：%s" % e
+    sub, default = CODEX_SLASH[name]
+    return "cli", sub + (args or default)
 
 
 def kill_tree(proc):
@@ -898,6 +1048,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self._gemini_status())
         if path == "/api/openai":   # ?refresh=1：重新檢查登入狀態
             return self._json(200, self._openai_status(parse_qs(urlparse(self.path).query).get("refresh") == ["1"]))
+        if path == "/api/models":   # ?ai=claude / gpt
+            ai = (parse_qs(urlparse(self.path).query).get("ai") or [""])[0]
+            if ai not in MODELS_LOCK:
+                return self._json(400, {"error": "ai 要是 claude 或 gpt"})
+            return self._json(200, {"models": model_list(ai)})
         if path == "/api/usage":
             force = parse_qs(urlparse(self.path).query).get("refresh") == ["1"]
             data = claude_usage(force)
@@ -1062,7 +1217,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "沒有內容"})
         if mode == "claude" and str(body.get("model") or "").startswith(providers.PREFIX):
             return self.gemini_chat(run_id, body, message, attachments)
-        if mode == "claude" and str(body.get("model") or "").startswith(openai_codex.PREFIX):
+        # CLI 模式：model 的前綴決定用哪個 CLI (gpt: → codex，沒有前綴 → claude)
+        gpt = mode == "claude" and str(body.get("model") or "").startswith(openai_codex.PREFIX)
+        slash, slash_val = codex_slash(message) if gpt else \
+            slash_command(message) if mode == "claude" and CLAUDE else (None, None)
+        if gpt and not slash:
             return self.codex_chat(run_id, body, message, attachments, cwd)
 
         env = os.environ.copy()
@@ -1072,18 +1231,20 @@ class Handler(BaseHTTPRequestHandler):
         raw_output = mode == "shell"   # True：直接串流程式輸出 (不是 claude 的 stream-json)
         shell_decode = False           # True：Windows Shell 模式，輸出要逐行判斷編碼 (見 PS_WRAP)
         notice = ""                    # 在輸出最前面顯示的文字
-        slash, slash_val = slash_command(message) if mode == "claude" and CLAUDE else (None, None)
         if slash == "error":
             return self._json(400, {"error": slash_val})
 
         if slash in ("help", "cli"):
             raw_output = True
             if slash == "help":
-                cmd, notice = None, SLASH_HELP
+                cmd, notice = None, CODEX_HELP if gpt else SLASH_HELP
             else:
-                cmd = [CLAUDE] + slash_val
-                notice = "$ claude %s\n" % " ".join('"%s"' % a if (" " in a or not a) else a for a in slash_val)
-                if slash_val[:1] == ["plugin"] and slash_val[1:2] == ["list"] and len(slash_val) == 2:
+                exe = openai_codex.find_codex() if gpt else CLAUDE
+                if not exe:
+                    return self._json(400, {"error": "找不到 Codex CLI，請先安裝：winget install OpenAI.Codex，再重新啟動伺服器"})
+                cmd = [exe] + slash_val
+                notice = "$ %s %s\n" % ("codex" if gpt else "claude", " ".join('"%s"' % a if (" " in a or not a) else a for a in slash_val))
+                if not gpt and slash_val[:1] == ["plugin"] and slash_val[1:2] == ["list"] and len(slash_val) == 2:
                     notice += "(其他用法請輸入 /help)\n"
         elif mode == "shell":
             if not message:
@@ -1213,7 +1374,7 @@ class Handler(BaseHTTPRequestHandler):
             with RUNS_LOCK:
                 RUNS.pop(run_id, None)
 
-    def _codex_run(self, emit, group, body, model, session, prompt, attachments, cwd):
+    def _codex_run(self, emit, group, body, model, session, prompt, attachments, cwd, mcp=None):
         """執行一次 codex exec，用 emit 送出跟 claude 一樣的事件，回傳結束代碼"""
         files = [p for p in attachments if not is_image(p)]
         if files:
@@ -1226,7 +1387,7 @@ class Handler(BaseHTTPRequestHandler):
             if openai_codex.mode() == "subscription" and not self._is_local():
                 raise openai_codex.CodexError("ChatGPT 訂閱只供這台電腦的使用者使用，其他裝置請改用 Claude 或 Gemini")
             cmd, env = openai_codex.command(cwd, body.get("permission_mode"), model, session,
-                                            [p for p in attachments if is_image(p)])
+                                            [p for p in attachments if is_image(p)], {DISCUSS_MCP: mcp} if mcp else None)
         except openai_codex.CodexError as e:
             emit({"type": "stderr", "text": str(e)})
             return 1
@@ -1363,11 +1524,12 @@ class Handler(BaseHTTPRequestHandler):
             self._sse_start()
             self._sse({"type": "start", "run_id": run_id, "cwd": cwd})
             cfg = load_agents()
+            cfg = dict(cfg, agents=lead_agents(cfg["agents"], body.get("model")))
             direct = next((a for a in cfg["agents"] if a["id"] == body.get("target_agent")), None)
             if direct:   # 使用者在圖上點了某個 agent → 直接交給它，不經過主要 agent
                 pick = {"picks": [(direct, "使用者直接對你說話")], "reason": "使用者直接指定"}
             else:
-                self._sse({"type": "route_start", "router": cfg["router"].get("name") or "主要 agent"})
+                self._sse({"type": "route_start", "router": cfg["router"].get("name") or "中繼"})
                 pick = self.route(group, cfg, message, attachments, body, cwd, env)
                 if pick is None:   # 判斷階段被停止
                     return self._sse({"type": "exit", "code": -1})
@@ -1375,11 +1537,16 @@ class Handler(BaseHTTPRequestHandler):
                     self._sse({"type": "route", "agents": [], "failed": True})
                     self._sse({"type": "stderr", "text": pick["error"]})
                     return self._sse({"type": "exit", "code": 1})
+            # 同時分派給多個 agent 時，使用者要的是各自的答案，不另外討論
+            partners = discuss_partners(cfg["agents"], self._is_local(), body.get("discuss"),
+                                        "gpt" if pick["picks"][0][0].get("provider") == "openai" else "claude") if (
+                len(pick["picks"]) == 1 and pick["picks"][0][0].get("discuss")) else []
             self._sse({"type": "route", "direct": bool(direct), "reason": pick["reason"],
+                       "discuss": [DISCUSS_NAMES[ai] for ai, _ in partners],
                        "fallback": pick.get("fallback", False), "cost": pick.get("cost"),
                        "duration_ms": pick.get("duration_ms", 0), "usage": pick.get("usage"),
                        "agents": [{"id": a["id"], "name": a.get("name") or a["id"], "icon": a.get("icon") or "",
-                                   "task": task} for a, task in pick["picks"]]})
+                                   "provider": a.get("provider") or "claude", "task": task} for a, task in pick["picks"]]})
             codes = {}
             names = {a["id"]: a.get("name") or a["id"] for a, _ in pick["picks"]}
 
@@ -1392,7 +1559,7 @@ class Handler(BaseHTTPRequestHandler):
                 emit = lambda obj: self._sse(dict(obj, agent=aid))
                 try:
                     try:
-                        code = self._agent_run(emit, group, body, agent, task, message, prompt, attachments, cwd, env)
+                        code = self._agent_run(emit, group, dict(body, permission_mode=agent_permission(body, agent, bool(direct))), agent, task, message, prompt, attachments, cwd, env, partners)
                     except ClientGone:
                         raise
                     except Exception as e:   # 一個 agent 出錯不影響其他 agent
@@ -1423,7 +1590,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
             self._tmp_files = []
 
-    def _agent_run(self, emit, group, body, agent, task, message, prompt, attachments, cwd, env):
+    def _agent_run(self, emit, group, body, agent, task, message, prompt, attachments, cwd, env, partners=()):
         if agent["provider"] == "gemini":
             histories = body.get("agent_history") if isinstance(body.get("agent_history"), dict) else {}
             skill = str(body.get("skill") or "").strip()[:MAX_DESC]
@@ -1441,10 +1608,19 @@ class Handler(BaseHTTPRequestHandler):
             group.add(run)
             return self._gemini_run(emit, run, agent["model"], messages)
         sessions = body.get("agent_sessions") if isinstance(body.get("agent_sessions"), dict) else {}
+        mcp = None
+        if partners:
+            mcp = self.discuss_server(partners, cwd)
+            agent = dict(agent, instructions=(agent.get("instructions") or "") + DISCUSS_PROMPT.format(
+                names="、".join(DISCUSS_NAMES[ai] for ai, _ in partners),
+                tools="、".join("mcp__%s__ask_%s" % (DISCUSS_MCP, ai) for ai, _ in partners)))
         if agent["provider"] == "openai":
-            return self._codex_run(emit, group, body, agent["model"], sessions.get(agent["id"]),
-                                   self.agent_prompt(agent, task, message), attachments, cwd)
+            return self._codex_run(emit, group, body, agent["model"], sessions.get(agent.get("session_key") or agent["id"]),
+                                   self.agent_prompt(agent, task, message), attachments, cwd, mcp)
         cmd = self.claude_cmd(body, sessions.get(agent["id"]), agent)
+        if mcp:
+            cmd += ["--mcp-config", self.discuss_config(mcp), "--allowedTools", "mcp__" + DISCUSS_MCP]
+            env = dict(env, MCP_TOOL_TIMEOUT="420000")   # 毫秒；Codex 查證檔案可能要好幾分鐘
         return self._claude_run(emit, group, cmd, cwd, env, self.agent_prompt(agent, task, prompt).encode("utf-8"))
 
     @staticmethod
@@ -1481,6 +1657,25 @@ class Handler(BaseHTTPRequestHandler):
             self._tmp_files.append(path)
             cmd += ["--append-system-prompt-file", path]
         return cmd
+
+    @staticmethod
+    def discuss_server(partners, cwd):
+        """MCP server 的啟動指令。只有路徑與模型名稱，key 由 ai_mcp.py 自己讀取"""
+        args = [os.path.join(BASE, "tools", "ai_mcp.py"), "--cwd", cwd, "--ai", ",".join(ai for ai, _ in partners)]
+        for ai, model in partners:
+            if model:
+                args += ["--%s-model" % ai, model]
+            if ai == "claude":
+                args += ["--claude", CLAUDE]
+        return [sys.executable] + args
+
+    def discuss_config(self, mcp):
+        """寫出這次執行用的 MCP 設定檔 (給 claude --mcp-config)"""
+        fd, path = tempfile.mkstemp(prefix="cg_mcp_", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": {DISCUSS_MCP: {"command": mcp[0], "args": mcp[1:]}}}, f)
+        self._tmp_files.append(path)
+        return path
 
     @staticmethod
     def agent_prompt(agent, task, prompt):
@@ -1558,7 +1753,7 @@ class Handler(BaseHTTPRequestHandler):
             picks[agent["id"]] = (agent, "")
         return {"picks": list(picks.values()), "fallback": fallback, "cost": cost, "usage": usage,
                 "duration_ms": int((time.time() - t0) * 1000),
-                "reason": str(pick.get("reason") or ("主要 agent 沒有給出有效的判斷，改用預設 agent" if fallback else ""))}
+                "reason": str(pick.get("reason") or ("中繼沒有給出有效的判斷，改用預設 agent" if fallback else ""))}
 
 
 def main():

@@ -1,5 +1,83 @@
 # 修改清單
 
+## 2026-12-30：模型選單顯示版本與說明
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 模型選單改為兩行（名稱與版本、用途），舊版本收在「更多版本」；關係圖也顯示版本；GPT 訂閱模式可以選模型 |
+| `server.py`、`openai_codex.py` | 新增 `/api/models`，向 Claude Code 與 Codex 查詢模型清單（不呼叫模型）；API 版本 18（需重啟伺服器） |
+| 測試 | 擴充 `tests/test_graph.py`、`tests/test_codex.py`、`tests/test_ui.py` |
+
+## 2026-12-30：拿掉「＋外部」按鈕
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 移除按鈕與選單；Gemini、ChatGPT agent 改為在訊息裡點名後才顯示（取代測試目標 4-1、4-2 的按鈕） |
+| 測試 | 更新 `tests/test_ui.py` |
+
+## 2026-12-30：底層路徑預設收起
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 底層路徑改由「對話對象」旁的小圖示展開，會記住展開與否 |
+| 測試 | 擴充 `tests/test_ui.py` |
+
+## 2026-12-30：Claude 與 GPT 的權限分開
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 權限選單隨執行的 AI 切換並分開記；GPT 預設唯讀，選項為唯讀、可改檔、全部允許 |
+| `server.py` | 依實際執行的 AI 套用權限；執行者不是主要 agent 那一家時取較嚴格的；API 版本 17（需重啟伺服器） |
+| `openai_codex.py`、`tools/ai_mcp.py` | 審查時不載入使用者的 MCP 與 hooks（Codex `--ignore-user-config`、Claude `--safe-mode`） |
+| 測試 | 擴充 `tests/test_discuss.py`、`tests/test_ui.py` |
+
+## 2026-12-30：主要 agent 可選 Claude 或 GPT，審查只有一次
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 關係圖最上面可選 Claude（預設）或 ChatGPT，下面是中繼；審查時標籤發亮、虛線順時針轉動，結果以 ✓ / ✕ 顯示並沿線傳回主要 agent |
+| `server.py` | 選 GPT 時，沒有指定 `provider` 與 `allowed_tools` 的 agent 改由 Codex 執行，session 分開存；API 版本 16（需重啟伺服器） |
+| `openai_codex.py` | Codex 可掛 MCP；MCP 工具的結果只取文字 |
+| `tools/ai_mcp.py` | 新增 Claude 審查者（只能讀檔）；每個 AI 每次執行只審查一次 |
+| `agents.json` | `router.name` 改為「中繼」 |
+| 測試 | 擴充 `tests/test_discuss.py`、`tests/test_ui.py` |
+
+## 2026-12-30：選擇參與討論的 AI、模型選單移到輸入框
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 「AI 討論」可勾選要參與的 AI；模型選單從頂端移到輸入框下方，模式按鈕的右邊 |
+| `server.py` | `discuss` 改收 AI 代號清單（`true` 仍代表全部）；API 版本 15（需重啟伺服器） |
+| 測試 | 擴充 `tests/test_discuss.py`、`tests/test_ui.py` |
+
+## 2026-12-30：頂端工具列固定一排
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 工具列不再換行；目錄欄吃剩餘空間，寬度不足時先縮欄位、再收起文字標籤，手機寬度可左右滑 |
+| 測試 | `tests/test_ui.py` 檢查各種寬度都是一排 |
+
+## 2026-12-30：CLI 模式可切換 Claude / GPT
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html` | 「對話」改名為「CLI 模式」，新增「CLI」選單；模型選單只列目前 CLI 的模型，並各自記住上次的選擇。`CLIS` 是擴充點，Gemini 保留為範例 |
+| `server.py` | GPT 支援斜線指令（`CODEX_SLASH`），對應到 `codex` 的子指令 |
+| 測試 | 擴充 `tests/test_codex.py`、`tests/test_ui.py` |
+
+## 2026-12-30：AI 討論
+
+Claude 主導，動手前透過 MCP 請 ChatGPT（Codex）與 Gemini 審查方案，再整合意見。說明見 README「AI 討論」。
+
+| 項目 | 內容 |
+|---|---|
+| 新增 `tools/ai_mcp.py` | 本機 MCP server，提供 `ask_gpt`、`ask_gemini`；GPT 唯讀 |
+| `server.py` | 圖形模式執行 Claude agent 時掛上 MCP 並附上討論流程；API 版本 14（需重啟伺服器） |
+| `agents.json` | 新增 `discuss` 欄位：程式開發、文件撰寫、資料分析 |
+| `static/index.html` | MCP 面板新增「💬 AI 討論」開關；審查結果顯示結論與意見，關係圖的底層路徑也會列出 |
+| `static/index.html` | 關係圖中會討論的 agent 下方列出審查者與進度；開關時節點不位移 |
+| 測試 | 新增 `tests/test_discuss.py`，擴充 `tests/test_ui.py` |
+
 ## 2026-12-28：ChatGPT 支援 API 與訂閱
 
 | 項目 | 內容 |

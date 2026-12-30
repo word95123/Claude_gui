@@ -57,13 +57,19 @@ button,input,select,textarea{font:inherit;color:inherit}
 .ci .b,.route .b{font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 4px}
 /* main */
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
-#top{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
-#top .grow{flex:1}
+#top{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);
+  container-type:inline-size;overflow-x:auto;scrollbar-width:none}   /* 固定一排：先縮欄位，再收起文字標籤，手機寬度才左右滑 */
+#top .ib{flex:none}
+#top .field{min-width:84px}
+#top .field .lb{flex:none;white-space:nowrap}
+#top .field select,#top .field input{min-width:0;flex:0 1 auto;text-overflow:ellipsis}
+#top #cwdField{flex:1 1 280px;max-width:460px;margin-left:auto}
+#top #cwdField input{flex:1}
+@container (max-width:1020px){#top .field .lb{display:none}}
 .ib{border:0;background:none;cursor:pointer;padding:6px 8px;border-radius:8px;color:var(--muted);font-size:16px}
 .ib:hover{background:var(--side);color:var(--text)}
 .field{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--muted)}
 .field select,.field input{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:4px 8px;font-size:13px}
-#cwd{width:280px}
 #scroll{flex:1;overflow:auto}
 #toBottom{align-self:center;height:0;overflow:visible;position:relative;z-index:2}
 #toBottom[hidden]{display:none}
@@ -100,6 +106,11 @@ details.tool summary::-webkit-details-marker{display:none}
 details.tool summary .n{color:var(--text);font-weight:600;flex-shrink:0;white-space:nowrap}
 details.tool summary .a{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:Consolas,monospace}
 details.tool .bd{padding:0 12px 10px}
+/* AI 討論：其他 AI 對方案的審查意見 */
+details.review{border-left:3px solid var(--accent)}
+.vd{flex-shrink:0;font-size:12px;border:1px solid var(--border);border-radius:999px;padding:0 8px;color:var(--muted)}
+.vd.ok{color:#3fa66a;border-color:#3fa66a}.vd.fix{color:#c98a00;border-color:#c98a00}.vd.no{color:var(--err);border-color:var(--err)}
+.revask{margin:6px 0;font-size:12px;color:var(--muted)}
 details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wrap}
 .st{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--muted)}
 .st.run{background:#e0a100;animation:pulse 1s infinite}.st.ok{background:#3fa66a}.st.bad{background:var(--err)}
@@ -162,6 +173,25 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 #lightbox{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:9;cursor:zoom-out}
 #lightbox img{max-width:94vw;max-height:94vh}
 .mdimg{display:block;max-width:min(100%,520px);max-height:420px;border-radius:10px;border:1px solid var(--border);margin:6px 0;cursor:zoom-in}
+#modelField{display:flex;min-width:0}
+#model{display:none}   /* 只存資料與目前的選擇，畫面上用 #modelBtn 與 #modelMenu */
+#modelBtn{min-width:0;max-width:260px;font:inherit;font-size:12px;line-height:18px;border:1px solid var(--border);border-radius:999px;padding:2px 10px;background:var(--panel);color:var(--text);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#modelBtn:hover,#modelBtn[aria-expanded=true]{border-color:var(--accent)}
+#modelMenu{position:fixed;z-index:20;box-sizing:border-box;width:min(380px,calc(100vw - 16px));overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:6px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+#modelMenu[hidden]{display:none}
+#modelMenu h4{margin:4px 10px 6px;font-size:12px;font-weight:600;color:var(--muted)}
+#modelMenu button{display:grid;grid-template-columns:16px 1fr auto;column-gap:6px;width:100%;text-align:left;border:0;background:transparent;color:var(--text);font:inherit;font-size:14px;border-radius:8px;padding:7px 10px;cursor:pointer}
+#modelMenu button:hover,#modelMenu button:focus{background:var(--tool);outline:none}
+#modelMenu button::before{content:"";color:var(--accent);font-weight:700}
+#modelMenu button[aria-selected=true]::before{content:"✓"}
+#modelMenu code{font-size:11px;color:var(--muted);background:none;padding:0;align-self:center}
+#modelMenu small{grid-column:2/4;color:var(--muted);font-size:12px}
+#bar .modechip,#bar .ib,#send{flex:none}
+/* AI 討論：選擇參與的 AI */
+#discussWho label{display:flex;align-items:center;gap:6px;padding:3px 0;font-size:13px;cursor:pointer}
+#discussWho input{accent-color:var(--accent);margin:0}
+#discussWho small{color:var(--muted)}
+#discussWho input:disabled~*{opacity:.6}
 .modechip.graph{color:#fff;background:var(--accent);border-color:var(--accent)}
 /* 右側面板：工具、MCP (一次只開一個) */
 #tools,#mcp{width:310px;background:var(--side);border-left:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;overflow:auto}
@@ -214,7 +244,24 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .gnode:hover{transform:translateY(-2px);border-color:var(--muted)}
 .gnode .gname{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:136px}
 .gnode .gstat{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:136px}
-.gnode.root{border-width:3px}
+/* 最上面：選 Claude 或 GPT 當主要 agent；中繼負責分派 */
+.glead{position:absolute;width:150px;height:50px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  border:2px dashed var(--border);border-radius:14px;background:var(--panel);color:var(--muted);font:inherit;cursor:pointer;opacity:.6;transition:border-color .2s,opacity .2s}
+.glead:hover{opacity:1;border-color:var(--muted)}
+.glead b{font-size:14px}
+.glead small{font-size:11px;max-width:136px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.glead[aria-checked=true]{border:3px solid var(--accent);color:var(--text);opacity:1}
+.glead.back{border-color:#e0a100;animation:glowY 1.2s ease-in-out infinite}
+.glead.back small{color:#b07d00}
+.gedge.lead{display:none}
+.gedge.lead.on{display:inline}
+.gedge .gback{display:none;fill:#e0a100}
+.gedge.back path{stroke:#e0a100;stroke-width:2.5;stroke-dasharray:8 6;animation:flow .5s linear infinite reverse}
+.gedge.back .gback{display:inline}
+.gnode.root{width:210px;height:30px;box-sizing:border-box;border-radius:15px;flex-direction:row;gap:8px}
+.gnode.root .gname{font-size:12px}
+.gnode.root .gmod{display:none}
+.gnode.root.sel::before{top:5px;left:calc(100% + 14px)}
 .gnode.sel{outline:2px dashed var(--accent);outline-offset:4px}
 .gnode.sel::before{content:"💬 對話對象";position:absolute;top:-24px;font-size:11px;color:var(--accent);white-space:nowrap}
 .gnode.thinking,.gnode.tool{border-color:#e0a100;animation:glowY 1.2s ease-in-out infinite}
@@ -231,15 +278,34 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 @keyframes glowY{50%{box-shadow:0 0 0 9px rgba(224,161,0,.22)}}
 @keyframes glowA{50%{box-shadow:0 0 0 9px rgba(201,100,66,.22)}}
 @keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
-/* ＋外部：收合的 Gemini / ChatGPT */
-.gext{position:absolute;width:96px;height:30px;box-sizing:border-box;border:1px dashed var(--muted);border-radius:15px;background:var(--panel);color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
-.gext:hover,.gext[aria-expanded=true]{border-color:var(--accent);color:var(--accent)}
-.gextedge{fill:none;stroke:var(--border);stroke-width:2;stroke-dasharray:3 5}
-#extMenu{position:fixed;z-index:20;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:6px;box-shadow:0 6px 24px rgba(0,0,0,.18);min-width:220px}
-#extMenu[hidden]{display:none}
-#extMenu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--text);font:inherit;font-size:14px;border-radius:8px;padding:7px 10px;cursor:pointer}
-#extMenu button:hover,#extMenu button:focus{background:var(--tool);outline:none}
-#extMenu small{display:block;color:var(--muted);font-size:11px}
+/* AI 討論：會請其他 AI 審查的 agent，下方掛著審查者與結論 */
+.grev{position:absolute;top:calc(100% + 9px);left:50%;transform:translateX(-50%);height:22px;box-sizing:border-box;display:flex;align-items:center;gap:7px;padding:0 9px;
+  border:1px dashed var(--muted);border-radius:11px;background:var(--panel);color:var(--muted);font-size:11px;white-space:nowrap}
+.grev[hidden]{display:none}
+/* 審查中：審查者發亮，虛線順時針轉動 (dashoffset 遞減 = 沿著矩形路徑順時針) */
+.grev svg{display:none;position:absolute;left:-1px;top:-1px;width:calc(100% + 2px);height:calc(100% + 2px);overflow:visible;pointer-events:none}
+.grev rect{x:1px;y:1px;width:calc(100% - 2px);height:calc(100% - 2px);rx:10px;fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:6 4;animation:march .5s linear infinite}
+.grev.review{border-color:transparent;box-shadow:0 0 12px rgba(217,119,87,.45)}
+.grev.review svg{display:block}
+.grev .run{color:var(--accent);font-weight:700;animation:shine 1.2s ease-in-out infinite}
+@keyframes march{to{stroke-dashoffset:-10}}
+@keyframes shine{50%{text-shadow:0 0 8px var(--accent)}}
+.grev::before{content:"";position:absolute;left:50%;bottom:100%;height:8px;border-left:1px dashed var(--muted)}
+.grev span{display:flex;align-items:center;gap:3px}
+.grev i{font-style:normal;font-weight:700}
+.grev .run i{width:7px;height:7px;border-radius:50%;background:#e0a100;animation:glowR 1.2s ease-in-out infinite}
+.grev .ok i{color:#3f9b5f}
+.grev .fix i{color:var(--err)}
+.grev .warn i{color:#c98a00}
+.grev .no i{color:var(--err)}
+@keyframes glowR{50%{box-shadow:0 0 0 4px rgba(224,161,0,.25)}}
+/* 對話對象旁的小圖示：展開 / 收起底層路徑 */
+#gDetail{position:absolute;width:18px;height:18px;padding:0;box-sizing:border-box;border:1px solid var(--muted);border-radius:50%;background:var(--panel);color:var(--muted);font:italic 700 11px/1 Georgia,serif;cursor:pointer}
+#gDetail[hidden]{display:none}
+#gDetail:hover{border-color:var(--accent);color:var(--accent)}
+#gDetail.running{border-color:#e0a100;color:#e0a100}
+#gDetail.failed{border-color:var(--err);color:var(--err)}
+#gDetail[aria-expanded=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 /* 底層路徑的模型分頁 */
 #gTabs{position:absolute;left:14px;display:flex;gap:6px}
 #gTabs button{display:flex;align-items:center;gap:6px;height:24px;border:1px solid var(--border);border-radius:12px;background:var(--panel);color:var(--muted);font:inherit;font-size:12px;padding:0 10px;cursor:pointer}
@@ -284,7 +350,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .route{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;background:var(--tool);border:1px dashed var(--accent);border-radius:10px;padding:7px 12px;margin:6px 0}
 .route .ag{font-weight:600;color:var(--accent)}
 .route .why{color:var(--muted);flex-basis:100%}
-@media (max-width:760px){#side{position:fixed;z-index:5;height:100%}#cwd{width:160px}#tools,#mcp{position:fixed;right:0;z-index:5;height:100%}}
+@media (max-width:760px){#side{position:fixed;z-index:5;height:100%}#tools,#mcp{position:fixed;right:0;z-index:5;height:100%}}
 </style>
 </head>
 <body>
@@ -297,28 +363,27 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
   <main id="main">
     <div id="top">
       <button class="ib" id="toggleSide" title="側欄">☰</button>
-      <div class="field">模式
-        <select id="mode"><option value="claude">對話 (Claude / GPT / Gemini)</option><option value="graph">圖形模式 (多 agent)</option><option value="shell">Shell 指令</option></select>
+      <div class="field"><span class="lb">模式</span>
+        <select id="mode" title="模式" aria-label="模式"><option value="claude">CLI 模式</option><option value="graph">圖形模式 (多 agent)</option><option value="shell">Shell 指令</option></select>
       </div>
-      <div class="field" id="pmField">權限
-        <select id="pm">
+      <div class="field" id="cliField"><span class="lb">CLI</span>
+        <select id="cli" aria-label="CLI" title="選擇要用哪一家的 CLI 執行"></select>
+      </div>
+      <div class="field" id="pmField"><span class="lb" id="pmLabel">權限</span>
+        <select id="pm" title="權限" aria-label="權限">
           <option value="default">default (需確認的工具會被拒)</option>
           <option value="acceptEdits">acceptEdits (可改檔)</option>
           <option value="bypassPermissions">bypassPermissions (全部允許)</option>
           <option value="plan">plan (唯讀規劃)</option>
         </select>
       </div>
-      <div class="field" id="modelField">模型
-        <select id="model"><optgroup label="Claude"><option value="">預設</option><option>opus</option><option>sonnet</option><option>haiku</option></optgroup><optgroup id="gptModels" label="ChatGPT"></optgroup><optgroup id="gemModels" label="Gemini (純聊天)"></optgroup></select>
-      </div>
-      <div class="grow"></div>
-      <div class="field"><span id="cwdLabel">目錄</span> <input id="cwd" spellcheck="false"></div>
+      <div class="field" id="cwdField"><span class="lb" id="cwdLabel">目錄</span><input id="cwd" aria-label="目錄" spellcheck="false"></div>
       <button class="ib" id="toggleMcp" title="MCP：ChatGPT、Gemini 設定" aria-label="MCP"><svg class="mcpi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z"/><path d="M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z"/></svg></button>
       <button class="ib" id="toggleTools" title="工具">🧰</button>
     </div>
     <div id="graphWrap">
-      <div id="gBar"><span>🕸 <b>Agent 關係圖</b></span><span class="tdesc">點 agent 直接問它 · 點主要 agent 恢復自動分派</span><span class="grow"></span><button class="ib" id="gCollapse" title="收合 / 展開">▾</button></div>
-      <div id="graphView"><svg id="gEdges"></svg><div id="gNodes"></div><div id="gPaths"></div><div id="gTabs" role="tablist"></div></div>
+      <div id="gBar"><span>🕸 <b>Agent 關係圖</b></span><span class="tdesc">點 Claude / ChatGPT 選主要 agent · 點下面的 agent 直接問它 · 點中繼恢復自動分派</span><span class="grow"></span><button class="ib" id="gCollapse" title="收合 / 展開">▾</button></div>
+      <div id="graphView"><svg id="gEdges"></svg><div id="gNodes"></div><div id="gPaths"></div><div id="gTabs" role="tablist"></div><button id="gDetail" aria-label="底層路徑" aria-controls="gPaths" hidden>i</button></div>
     </div>
     <div id="srvWarn" hidden></div>
     <div id="scroll"><div id="msgs"></div></div>
@@ -332,6 +397,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
           <button class="ib" id="attach" title="上傳檔案 (圖片、文件、程式碼…)">📎</button>
           <input type="file" id="file" multiple hidden>
           <button class="modechip" id="modeChip"></button>
+          <span id="modelField"><select id="model" title="模型" aria-label="模型"><optgroup id="claudeModels" label="Claude"></optgroup><optgroup id="gptModels" label="ChatGPT"></optgroup><optgroup id="gemModels" label="Gemini"></optgroup></select><button id="modelBtn" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu"></button></span>
           <div class="grow"></div>
           <button id="send" title="送出 (Enter)">↑</button>
         </div>
@@ -346,7 +412,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
         <span>🕸</span><span class="tt">圖形模式</span>
         <label class="sw"><input type="checkbox" id="graphToggle"><span></span></label>
       </div>
-      <div class="tdesc">輸入的提示詞先交給「主要 agent」判斷，再分派給適合的 agent 處理，需要時可同時分派給多個。agent 定義在 <code>agents.json</code>。</div>
+      <div class="tdesc">輸入的提示詞先由「中繼」判斷，再分派給適合的 agent 處理，需要時可同時分派給多個。agent 定義在 <code>agents.json</code>。</div>
     </div>
     <div class="gnote" id="graphPanel">開啟後主畫面上方會出現 Agent 關係圖。每個 agent 各自保有對話記憶；修改 agents.json 後重新整理即可。</div>
     <div class="tcard" id="usageCard">
@@ -373,6 +439,14 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
   </aside>
   <aside id="mcp">
     <h3><span class="grow"><svg class="mcpi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z"/><path d="M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z"/></svg> MCP</span><button class="ib" id="closeMcp" title="關閉">✕</button></h3>
+    <div class="tcard" id="discussCard">
+      <div class="trow"><span>💬</span><span class="tt">AI 討論</span>
+        <label class="sw"><input type="checkbox" id="discussToggle" aria-label="AI 討論"><span></span></label></div>
+      <div class="tdesc">圖形模式中，主要 agent 會先提出方案，透過 MCP 請其他 AI 審查一次，再決定怎麼修改並動手。方案與相關程式碼會送到勾選的 AI，機密專案請關閉。</div>
+      <div class="tdesc">🔒 審查者固定唯讀，不受上方「權限」影響。</div>
+      <div id="discussWho" role="group" aria-label="參與討論的 AI"></div>
+      <div class="tdesc" id="discussStatus" aria-live="polite"></div>
+    </div>
     <div class="tcard" id="gptCard">
       <div class="trow"><span>🤖</span><span class="tt">ChatGPT</span>
         <button class="ib" id="gptRefresh" title="重新檢查" style="font-size:14px;padding:2px 6px">⟳</button></div>
@@ -391,7 +465,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     </div>
     <div class="tcard" id="gemCard">
       <div class="trow"><span>🔑</span><span class="tt">Gemini</span></div>
-      <div class="tdesc">純聊天用，不能改檔或執行指令。到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google 帳號取得 API key，貼在下面。訊息與附件會送到 Google，請勿傳送機密資料。</div>
+      <div class="tdesc">用於 AI 討論與圖形模式的 Gemini agent，不能改檔或執行指令。到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google 帳號取得 API key，貼在下面。訊息與附件會送到 Google，請勿傳送機密資料。</div>
       <form id="gemForm" class="prow">
         <input id="gemKey" type="password" placeholder="貼上 API key" spellcheck="false" autocomplete="off">
         <button class="pbtn" id="gemSave">驗證並儲存</button>
@@ -401,7 +475,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     </div>
   </aside>
 </div>
-<div id="extMenu" role="menu" hidden></div>
+<div id="modelMenu" role="listbox" aria-label="模型" hidden></div>
 <div id="lightbox"><img></div>
 <dialog id="metaDlg">
   <form method="dialog">
@@ -412,7 +486,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <textarea id="metaDesc" maxlength="20000" placeholder="例如：&#10;你負責把我貼上的工作紀錄整理成週報。&#10;1. 依專案分類&#10;2. 每項寫完成事項、進度、風險&#10;3. 最後列出下週計畫&#10;輸出用繁體中文、Markdown 表格。"></textarea>
     </label>
     <div class="cnt" id="metaCnt"></div>
-    <div class="hint2">有描述時，這個對話的每一則訊息都會附上它當作系統提示，Claude 會依照描述的目的、步驟與格式執行（Claude-cli 與圖形模式有效）。留空就是一般對話。</div>
+    <div class="hint2">有描述時，這個對話的每一則訊息都會附上它當作系統提示，Claude 會依照描述的目的、步驟與格式執行（CLI 模式與圖形模式有效）。留空就是一般對話。</div>
     <div class="btns"><button type="button" onclick="this.closest('dialog').close('cancel')">取消</button><button value="save" class="pri">儲存</button></div>
   </form>
 </dialog>
@@ -599,6 +673,23 @@ function tokenInfo(u){
           text: `${fmtTok(total)} tokens（輸入 ${fmtTok(all)}${cr ? `，其中快取讀取 ${fmtTok(cr)}` : ''} / 輸出 ${fmtTok(out)}）`,
           title: `本次執行共 ${f(total)} tokens\n新輸入：${f(inp)}\n快取寫入：${f(cw)}\n快取讀取：${f(cr)}\n輸出：${f(out)}`};
 }
+// AI 討論：主要 agent 透過 MCP (tools/ai_mcp.py) 請其他 AI 審查方案
+const REVIEWERS = {claude: ['✳️', 'Claude'], gpt: ['🤖', 'ChatGPT'], gemini: ['✨', 'Gemini']};
+const reviewer = name => REVIEWERS[(name || '').match(/^mcp__ai_discuss__ask_(claude|gpt|gemini)$/)?.[1]];
+function verdict(p){   // [樣式, 文字]
+  if (p.result === undefined) return ['', '審查中'];
+  if (p.isError) return ['no', '無法參與'];
+  const v = resultText(p.result).match(/結論[*\s]*[：:][*\s]*(同意|需要修改|不建議)/)?.[1];
+  return v ? [{同意: 'ok', 需要修改: 'fix', 不建議: 'no'}[v], v] : ['', '已回覆'];
+}
+function reviewHtml(p, msg){
+  const [icon, name] = reviewer(p.name), v = verdict(p), i = p.input || {};
+  const st = {running: 'run', done: 'ok'}[toolState(p, !!msg.live)] || 'bad';
+  const label = p.result === undefined && !msg.live ? '已停止' : v[1];
+  return `<details class="tool review" data-k="${esc((p.ag || '') + '/' + p.id)}"><summary><span class="st ${st}"></span><span class="n">${icon} ${name} 審查</span><span class="vd ${v[0]}">${label}</span><span class="a">${esc(String(i.goal || '').slice(0, 200))}</span></summary><div class="bd">`
+    + (p.result !== undefined ? md(clip(resultText(p.result))) : '')
+    + `<div class="revask">送審的內容</div><pre><code>${esc(clip([i.goal && '[目標]\n' + i.goal, i.proposal && '[方案]\n' + i.proposal, i.context && '[背景]\n' + i.context].filter(Boolean).join('\n\n')))}</code></pre></div></details>`;
+}
 const RUN_STATE = {running: '執行中…', done: '✓ 完成', failed: '✕ 失敗', stopped: '⏹ 已停止'};
 function renderParts(msg){
   const typing = '<div class="typing"><i></i><i></i><i></i></div>';
@@ -615,6 +706,7 @@ function partsHtml(parts, msg){
   for (const p of parts){
     if (p.parent && ids.has(p.parent)) continue;   // subagent 的內容，顯示在它的 Agent 工具裡面
     if (p.kind === 'text') h += md(p.text);
+    else if (p.kind === 'tool' && reviewer(p.name)) h += reviewHtml(p, msg);
     else if (p.kind === 'tool'){
       const st = {running: 'run', done: 'ok'}[toolState(p, !!msg.live)] || 'bad';
       const kids = msg.parts.filter(x => x.parent === p.id && x.ag === p.ag);
@@ -628,20 +720,21 @@ function partsHtml(parts, msg){
     else if (p.kind === 'error') h += `<div class="err">${esc(p.text)}</div>` + (!msg.gemini && !p.gemini && !msg.gpt && !p.gpt && AUTH_ERR.test(p.text || '') ? AUTH_HINT : '');
     else if (p.kind === 'meta') h += `<div class="meta"${p.title ? ` title="${esc(p.title)}"` : ''}>${esc(p.text)}</div>`;
     else if (p.kind === 'route'){
-      if (p.failed) h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} 執行失敗，沒有分派</div>`;
-      else if (p.agents?.length > 1) h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} → 同時分派給 <span class="ag">${p.agents.map(a => esc((a.icon ? a.icon + ' ' : '') + a.name)).join('、')}</span>`
+      if (p.failed) h += `<div class="route">🧭 ${esc(p.router || '中繼')} 執行失敗，沒有分派</div>`;
+      else if (p.agents?.length > 1) h += `<div class="route">🧭 ${esc(p.router || '中繼')} → 同時分派給 <span class="ag">${p.agents.map(a => esc((a.icon ? a.icon + ' ' : '') + a.name)).join('、')}</span>`
         + (p.duration_ms ? `<span class="meta" style="margin:0">${(p.duration_ms/1000).toFixed(1)}s</span>` : '')
         + (p.tokens ? `<span class="meta" style="margin:0" title="${esc(p.tokens.title)}">${esc(p.tokens.total)}</span>` : '')
         + (p.reason ? `<span class="why">${esc(p.reason)}</span>` : '')
         + p.agents.map(a => a.task ? `<span class="why">交辦 ${esc(a.name)}：${esc(a.task)}</span>` : '').join('') + '</div>';
-      else if (!p.agent) h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} 判斷中…</div>`;
-      else if (p.direct) h += `<div class="route">👤 直接詢問 → <span class="ag">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</span></div>`;
-      else h += `<div class="route">🧭 ${esc(p.router || '主要 agent')} → <span class="ag">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</span>`
+      else if (!p.agent) h += `<div class="route">🧭 ${esc(p.router || '中繼')} 判斷中…</div>`;
+      else if (p.direct) h += `<div class="route">👤 直接詢問 → <span class="ag">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</span>` + (p.discuss?.length ? `<span class="why">💬 需要時會與 ${esc(p.discuss.join('、'))} 討論</span>` : '') + '</div>';
+      else h += `<div class="route">🧭 ${esc(p.router || '中繼')} → <span class="ag">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</span>`
         + (p.fallback ? '<span class="b">預設</span>' : '')
         + (p.duration_ms ? `<span class="meta" style="margin:0">${(p.duration_ms/1000).toFixed(1)}s</span>` : '')
         + (p.tokens ? `<span class="meta" style="margin:0" title="${esc(p.tokens.title)}">${esc(p.tokens.total)}</span>` : '')
         + (p.reason ? `<span class="why">${esc(p.reason)}</span>` : '')
-        + (p.task ? `<span class="why">交辦：${esc(p.task)}</span>` : '') + '</div>';
+        + (p.task ? `<span class="why">交辦：${esc(p.task)}</span>` : '')
+        + (p.discuss?.length ? `<span class="why">💬 需要時會與 ${esc(p.discuss.join('、'))} 討論</span>` : '') + '</div>';
     }
   }
   return h;
@@ -679,8 +772,8 @@ function renderChat(){
 function renderCwd(){
   const c = cur(), i = $('#cwd');
   if (document.activeElement !== i) i.value = chatCwd(c);   // 正在輸入時不要蓋掉
-  $('#cwdLabel').textContent = !c ? '預設目錄' : c.cwd ? '對話目錄' : '對話目錄 (未設定，用預設)';
-  i.title = (c ? '只套用到目前這個對話' : '新對話會使用這個目錄') + '\n' + chatCwd(c);
+  $('#cwdLabel').textContent = !c ? '預設目錄' : c.cwd ? '對話目錄' : '預設目錄';
+  i.title = (c ? (c.cwd ? '' : '這個對話未設定目錄，使用預設目錄。') + '修改只套用到目前這個對話' : '新對話會使用這個目錄') + '\n' + chatCwd(c);
 }
 // 檢查目錄，不存在就問要不要建立。回傳絕對路徑；使用者取消時回傳 null
 async function checkDir(path){
@@ -818,25 +911,54 @@ $('#toBottom button').onclick = () => scrollDown(true);
 new ResizeObserver(() => { if (follow) scrollDown(); }).observe($('#scroll'));
 
 // ---------- settings ----------
+// AI 討論的對象。problem：不能參與的原因；on：使用者有勾選。settings.discussOff 只記排除的 AI，沒設定過就是全部參與
+// 主要 agent 不會審查自己：Claude 主導時可選 ChatGPT，GPT 主導時可選 Claude
+const discussWho = () => [leadGpt() ? ['claude', ''] : ['gpt', GPT.problem], ['gemini', GEM.configured ? '' : '尚未設定 key']].map(([id, problem]) =>
+  ({id, problem, icon: REVIEWERS[id][0], name: REVIEWERS[id][1], on: !(settings.discussOff || []).includes(id)}));
+const discussOn = () => settings.discuss === false ? [] : discussWho().filter(w => w.on && !w.problem);   // 實際會參與的
+// 權限：Claude 與 GPT 分開記 (settings.pm / pmGpt)，選單顯示目前會執行的那一家
+const PM_TEXT = {default: ['default (需確認的工具會被拒)', '唯讀'], acceptEdits: ['acceptEdits (可改檔)', '可改檔 (對話目錄)'],
+  bypassPermissions: ['bypassPermissions (全部允許)', '全部允許'], plan: ['plan (唯讀規劃)', '']};
+function pmIsGpt(){
+  if (settings.mode !== 'graph') return isGpt(curModel());
+  const a = agentById(gTarget());
+  return leadGpt() || (!!a && runsOn(a) === 'openai');
+}
+function renderPm(){
+  const gpt = pmIsGpt(), a = settings.mode === 'graph' && agentById(gTarget());
+  for (const o of $('#pm').options){ o.textContent = PM_TEXT[o.value][+gpt] || PM_TEXT[o.value][0]; o.hidden = o.disabled = gpt && o.value === 'plan'; }
+  $('#pm').value = (gpt ? settings.pmGpt : settings.pm) || 'default';
+  $('#pmLabel').textContent = gpt ? 'GPT 權限' : 'Claude 權限';
+  $('#pm').title = (gpt ? 'GPT' : 'Claude') + ' 的權限 (Claude 與 GPT 分開設定)'
+    + (gpt && a && runsOn(a) === 'claude' ? `\n${a.name} 由 Claude 執行，會用 Claude 與 GPT 兩邊較嚴格的權限` : '');
+}
 function applySettings(){
+  if (isGem(settings.model) && !cur()?.gemini) settings.model = '';   // Gemini 目前只給以前的對話續聊用
   $('#mode').value = settings.mode || 'claude';
-  $('#pm').value = settings.pm || 'default';
+  renderPm();
   renderCwd();
   const mode = $('#mode').value, sh = mode === 'shell', gr = mode === 'graph';
-  renderGemModels(gr); renderGptModels(gr);
-  $('#model').value = curModel();
+  renderClaudeModels(); renderGemModels(); renderGptModels(); renderCli(mode);
+  $('#model').value = curModel(); renderModelBtn();
   const fam = famOf(curModel()), gem = fam === 'Gemini', c = cur();
   const switching = mode === 'claude' && c?.messages?.length && ((c.mode && c.mode !== mode) || chatFam(c) !== fam);   // 送出時會開新對話
   $('#modelField').style.display = sh ? 'none' : '';
   $('#pmField').style.display = sh || gem ? 'none' : '';
   const ta = gr ? agentById(gTarget()) : null;   // 圖形模式下直接對話的 agent (沒有 = 自動分派)
-  $('#modeChip').textContent = sh ? '⌨ Shell' : gr ? (ta ? `🕸 → ${ta.icon || ''} ${ta.name}` : '🕸 自動分派') : gem ? '✧ Gemini' : fam === 'ChatGPT' ? '🤖 ChatGPT' : '✦ Claude-cli';
+  $('#modeChip').textContent = sh ? '⌨ Shell' : gr ? (ta ? `🕸 → ${ta.icon || ''} ${ta.name}` : '🕸 自動分派') : cliOf(curModel()).chip;
   $('#modeChip').className = 'modechip' + (sh ? ' shell' : gr ? ' graph' : '');
   $('#input').placeholder = sh ? '輸入 PowerShell 指令…'
-    : gr ? (ta ? `直接對 ${ta.icon || ''} ${ta.name} 說…` : '輸入訊息，主要 agent 會分派給適合的 agent…')
+    : gr ? (ta ? `直接對 ${ta.icon || ''} ${ta.name} 說…` : '輸入訊息，會自動分派給適合的 agent…')
     : switching ? `送出後會開新對話 (${fam} 看不到目前這個對話的內容)…`
-    : gem ? '跟 Gemini 聊天，可附圖片或文字檔…' : fam === 'ChatGPT' ? '請 ChatGPT 回答，或在對話目錄處理檔案…' : '輸入訊息，或貼上 / 拖曳圖片、檔案…';
+    : gem ? '跟 Gemini 聊天，可附圖片或文字檔…' : fam === 'ChatGPT' ? '請 GPT 回答，或在對話目錄處理檔案… (/help 看指令)' : '輸入訊息，或貼上 / 拖曳圖片、檔案…';
   $('#graphToggle').checked = gr;
+  const talk = settings.discuss !== false, who = discussWho();
+  $('#discussToggle').checked = talk; $('#discussCard').classList.toggle('on', talk);
+  $('#discussWho').hidden = !talk;
+  const whoHtml = who.map(w => `<label><input type="checkbox" value="${w.id}"${w.on ? ' checked' : ''}${w.problem ? ' disabled' : ''}><span>${w.icon} ${w.name}</span>${w.problem ? `<small>${esc(w.problem)}</small>` : ''}</label>`).join('');
+  if ($('#discussWho')._html !== whoHtml) $('#discussWho').innerHTML = $('#discussWho')._html = whoHtml;
+  $('#discussStatus').textContent = !talk ? '已關閉，由主要 agent 自己完成' : discussOn().length ? ''
+    : who.every(w => w.problem) ? '⚠ 還沒有可以參與的 AI，請在下面設定' : '⚠ 沒有選擇可以參與的 AI，由主要 agent 自己完成';
   $('#graphCard').classList.toggle('on', gr);
   for (const [id, btn, open] of [['#tools', '#toggleTools', settings.toolsOpen], ['#mcp', '#toggleMcp', settings.mcpOpen]]){
     $(id).classList.toggle('hide', !open); $(btn).classList.toggle('on', !!open); $(btn).setAttribute('aria-expanded', !!open);
@@ -850,22 +972,97 @@ function applySettings(){
   else updateGraph();
 }
 
+// ---------- CLI 模式：選擇要用哪一家的 CLI ----------
+// 用 model 的前綴區分 ('' = Claude、'gpt:'、'gemini:')，伺服器也是看前綴決定執行哪個 CLI。
+// 要接新的 CLI：在這裡加一筆 (拿掉 soon)、加上它的模型群組，再到 server.py 的 chat() 接上執行方式。
+// Gemini 是擴充範例：目前只有 API 聊天，沒有接 Gemini CLI，所以選單上不能選；以前的 Gemini 對話仍可打開續聊
+const CLIS = [
+  {fam: 'Claude', label: 'Claude', chip: '✦ Claude CLI', group: '#claudeModels', first: ''},
+  {fam: 'ChatGPT', label: 'GPT (Codex)', chip: '🤖 GPT CLI', group: '#gptModels', first: 'gpt:', problem: () => GPT.problem === '讀取中' ? '' : GPT.problem, setup: () => openGptSetup()},
+  {fam: 'Gemini', label: 'Gemini', chip: '✧ Gemini', group: '#gemModels', first: 'gemini:', soon: true},
+];
+const cliOf = m => CLIS.find(x => x.fam === famOf(m));
+function renderCli(mode){
+  const now = cliOf(curModel());
+  $('#cliField').style.display = mode === 'claude' ? '' : 'none';
+  $('#cli').innerHTML = CLIS.map(x => `<option value="${x.fam}"${x.soon ? ' disabled' : ''}>${x.label}${x.soon ? '（之後擴充）' : x.problem?.() ? `（${esc(x.problem())}）` : ''}</option>`).join('');
+  $('#cli').value = now.fam;
+  // 模型選單只列目前這個 CLI 的模型 (圖形模式看主要 agent 選哪一家)
+  for (const x of CLIS) $(x.group).hidden = $(x.group).disabled = x !== now;
+}
+function pickCli(fam){
+  const x = CLIS.find(c => c.fam === fam), old = cliOf(settings.model);
+  if (x.problem?.()){ applySettings(); return x.setup(); }   // 還不能用：維持原本的 CLI，帶去設定
+  settings.cliModel = {...settings.cliModel, [old.fam]: settings.model || ''};   // 每個 CLI 各自記得上次用的模型
+  settings.model = settings.cliModel[fam] ?? x.first;
+  saveSettings(); applySettings();
+}
+
 // ---------- ChatGPT (Codex CLI) ----------
 // 模型值是 "gpt:<名稱>"，"gpt:" = Codex 的預設模型。授權方式 (API key / 訂閱) 存在伺服器，登入由官方 codex login 處理
 var GPT = {problem: '讀取中', models: []}, gptTimer = 0;   // var：applySettings 可能在這行之前就被呼叫
 function isGpt(m){ return (m || '').startsWith('gpt:'); }
 function famOf(m){ return isGem(m) ? 'Gemini' : isGpt(m) ? 'ChatGPT' : 'Claude'; }
 function chatFam(c){ return c.gemini ? 'Gemini' : c.gpt ? 'ChatGPT' : 'Claude'; }
-function renderGptModels(graph){
-  const g = $('#gptModels'), names = [...(GPT.models || [])], now = isGpt(settings.model) ? settings.model.slice(4) : '';
-  g.label = 'ChatGPT' + (GPT.problem ? '' : GPT.mode === 'api' ? ' · API' : ' · 訂閱') + (graph ? ' (選了會切到對話模式)' : '');
+// 模型的名稱與說明，由伺服器向兩家的 CLI 查詢 (跟 /model 同一份)；還沒查到或查不到時用下面的固定清單
+var MODELS = {claude: [], gpt: []};   // var：applySettings 可能在這行之前就被呼叫
+var MODELS_BASIC = [{value: 'opus', name: 'Opus', description: 'For complex work and everyday tasks'}, {value: 'sonnet', name: 'Sonnet', description: 'Most efficient for simpler tasks'},
+  {value: 'haiku', name: 'Haiku', description: 'Fastest for quick answers'}];
+var MODEL_ZH = {'For complex work and everyday tasks': '適合複雜工作與日常任務', 'Most efficient for simpler tasks': '處理較簡單的任務最有效率',
+  'Fastest for quick answers': '最快，適合快速問答', 'For your toughest challenges': '適合最困難的挑戰',
+  'Our most capable and intuitive model.': '能力最強、最直覺的模型', 'Previous generation model for complex coding and professional work.': '上一代模型，適合複雜程式與專業工作',
+  'Previous generation model for coding and everyday work.': '上一代模型，適合寫程式與日常工作', 'Legacy model for coding and everyday work.': '舊款模型，適合寫程式與日常工作',
+  'Fast and affordable model for easier tasks.': '速度快、用量省，適合較簡單的任務', 'Legacy fast model for simpler tasks.': '舊款快速模型，適合較簡單的任務',
+  'Fast, go-to model for coding and everyday work.': '速度快，適合寫程式與日常工作', 'Efficient model that excels at visual understanding and computer use.': '有效率，擅長看圖與操作電腦'};
+async function loadModels(ai){
+  try { MODELS[ai] = (await apiJson('/api/models?ai=' + ai)).models || []; applySettings(); } catch(e){}   // 失敗就維持固定清單
+}
+// value 不含 gpt: 前綴；不認得的代號直接顯示代號
+function modelInfo(ai, value){ return (MODELS[ai] || []).find(x => x.value === value) || (ai === 'claude' && MODELS_BASIC.find(x => x.value === value)) || {value, name: value, description: ''}; }
+function modelOption(value, x){
+  return `<option value="${esc(value)}" data-desc="${esc(MODEL_ZH[x.description] || x.description || '')}"${x.more ? ' data-more="1"' : ''}>${esc(x.name)}</option>`;
+}
+function renderClaudeModels(){
+  const list = (MODELS.claude.length ? MODELS.claude : MODELS_BASIC).filter(x => x.value), def = MODELS.claude.find(x => !x.value);
+  const now = famOf(settings.model) === 'Claude' ? settings.model || '' : '';
+  if (now && !list.some(x => x.value === now)) list.unshift(modelInfo('claude', now));   // 目前選的一定要在清單裡，才不會悄悄變成別的
+  const best = (def?.description || '').split(' · ')[0];
+  $('#claudeModels').innerHTML = modelOption('', {name: '預設模型', description: '依 Claude Code 的設定自動選擇' + (best ? `（建議值：${best}）` : '')}) + list.map(x => modelOption(x.value, x)).join('');
+}
+function renderModelBtn(){
+  const o = $('#model').selectedOptions[0], b = $('#modelBtn');
+  b.textContent = (o?.textContent || '選擇模型') + ' ▾';
+  b.title = '模型：' + (o?.textContent || '') + (o?.dataset.desc ? '\n' + o.dataset.desc : '');
+  b.setAttribute('aria-label', '模型：' + (o?.textContent || ''));
+}
+function closeModelMenu(){ $('#modelMenu').hidden = true; $('#modelBtn').setAttribute('aria-expanded', 'false'); }
+function openModelMenu(more){
+  const menu = $('#modelMenu'), btn = $('#modelBtn'), g = [...$('#model').children].find(x => !x.hidden), now = $('#model').value;
+  const all = [...g.children], old = all.filter(o => o.dataset.more);
+  more = more || old.some(o => o.value === now);   // 目前用的是舊版本 → 直接展開
+  menu.innerHTML = `<h4>${esc(g.label)}</h4>` + all.filter(o => more || !o.dataset.more).map(o =>
+    `<button role="option" data-v="${esc(o.value)}" aria-selected="${o.value === now}"><span>${esc(o.textContent)}</span><code>${esc(o.value.replace(/^(gpt|gemini):/, ''))}</code>${o.dataset.desc ? `<small>${esc(o.dataset.desc)}</small>` : ''}</button>`).join('')
+    + (old.length && !more ? `<button data-act="more"><span>更多版本（${old.length}）…</span></button>` : '');
+  menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
+  const r = btn.getBoundingClientRect();   // 往上彈出
+  menu.style.maxHeight = Math.max(120, r.top - 16) + 'px';
+  menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.left)) + 'px';
+  menu.style.bottom = innerHeight - r.top + 6 + 'px';
+  (menu.querySelector('[aria-selected=true]') || menu.querySelector('button')).focus();
+}
+function renderGptModels(){
+  // API 模式以 OpenAI 回報的清單為準；訂閱模式沒有那份清單，用 Codex 提供的
+  const g = $('#gptModels'), names = GPT.problem ? [] : GPT.models?.length ? [...GPT.models] : MODELS.gpt.map(x => x.value), cur = curModel(), now = isGpt(cur) ? cur.slice(4) : '';
+  const best = MODELS.gpt.find(x => x.default);
+  g.label = 'ChatGPT' + (GPT.problem ? '' : GPT.mode === 'api' ? ' · API' : ' · 訂閱');
   if (now && !names.includes(now)) names.unshift(now);
-  g.innerHTML = (!GPT.problem || isGpt(settings.model) ? '<option value="gpt:">GPT 預設</option>' : '')
-    + names.map(n => `<option value="gpt:${esc(n)}">${esc(n)}</option>`).join('')
+  g.innerHTML = (!GPT.problem || isGpt(cur) ? modelOption('gpt:', {name: 'GPT 預設', description: '依 Codex 的設定自動選擇' + (best ? `（建議值：${best.name}）` : '')}) : '')
+    + names.map(n => modelOption('gpt:' + n, modelInfo('gpt', n))).join('')
     + (GPT.problem ? '<option value="setup-gpt">設定授權…</option>' : '');
 }
 function showGpt(d){
   const changed = d.problem !== GPT.problem || d.mode !== GPT.mode; GPT = d;
+  if (changed && !d.problem) loadModels('gpt');
   const api = d.mode === 'api', st = $('#gptStatus');
   document.querySelectorAll('[name=gptMode]').forEach(r => { r.checked = r.value === d.mode; r.disabled = !d.local || d.logging_in; });
   $('#gptForm').style.display = api && d.local && d.source !== 'env' ? '' : 'none';
@@ -912,16 +1109,15 @@ $('#gptLogin').onclick = () => setGpt(GPT.logging_in ? 'cancel' : 'login', {}, G
 $('#gptRefresh').onclick = () => loadGpt(true);
 
 // ---------- Gemini ----------
-// 模型值是 "gemini:<名稱>"；清單由伺服器用 API key 向 Google 查詢。圖形模式與 Shell 只會用 Claude
+// 模型值是 "gemini:<名稱>"；清單由伺服器用 API key 向 Google 查詢。圖形模式的模型看主要 agent 選 Claude 或 GPT (settings.lead / leadModel)，跟 CLI 模式分開記
 var GEM = {configured: false, models: []};   // var：applySettings 可能在這行之前就被呼叫
 function isGem(m){ return (m || '').startsWith('gemini:'); }
-function curModel(){ const m = settings.model || ''; return famOf(m) !== 'Claude' && (settings.mode || 'claude') !== 'claude' ? '' : m; }
-function renderGemModels(graph){
+const leadGpt = () => settings.lead === 'gpt';
+function curModel(){ if (settings.mode === 'graph' && leadGpt()) return settings.leadModel || 'gpt:'; const m = settings.model || ''; return famOf(m) !== 'Claude' && (settings.mode || 'claude') !== 'claude' ? '' : m; }
+function renderGemModels(){
   const g = $('#gemModels'), names = [...(GEM.models || [])];
-  g.label = graph ? 'Gemini (選了會切到對話模式)' : 'Gemini (純聊天)';
   if (isGem(settings.model) && !names.includes(settings.model.slice(7))) names.unshift(settings.model.slice(7));   // 清單還沒載入時也要顯示目前的選擇
-  g.innerHTML = names.map(n => `<option value="gemini:${esc(n)}">${esc(n)}</option>`).join('')
-    + (GEM.configured ? '' : '<option value="setup-gemini">設定 API key…</option>');
+  g.innerHTML = names.map(n => `<option value="gemini:${esc(n)}">${esc(n)}</option>`).join('');
 }
 function showGem(d){
   GEM = d;
@@ -935,10 +1131,6 @@ function showGem(d){
 async function loadGemini(){
   try { showGem(await apiJson('/api/gemini')); }
   catch(e){ $('#gemStatus').textContent = '⚠ 讀取失敗：' + e.message; }
-}
-function openGemSetup(){
-  openPanel('mcp');
-  $('#gemCard').scrollIntoView({block: 'nearest'}); $('#gemKey').focus();
 }
 async function setGemKey(key){
   const btn = $('#gemSave'); btn.disabled = $('#gemRemove').disabled = true;
@@ -976,8 +1168,8 @@ function agentHistories(c){
 }
 
 // ---------- 圖形模式 ----------
-// 主要 agent 在上、各 agent 在下的關係圖；點 agent 可直接對它說話，執行時節點與連線會動態顯示狀態
-let AGENTS = {router: {name: '主要 agent'}, agents: []};
+// 最上面選主要 agent (Claude / GPT)，中繼負責分派，各 agent 在下；點 agent 可直接對它說話，執行時節點與連線會動態顯示狀態
+let AGENTS = {router: {name: '中繼'}, agents: []};
 // G.router: idle | thinking | done
 // G.agents[id]: idle | thinking | tool | replying | done | failed | dim     G.edges[id]: dispatch | done | failed | dim
 const G = {router: 'idle', agents: {}, stat: {}, edges: {}, routedTo: []};
@@ -985,7 +1177,11 @@ const NW = 150, NH = 76;
 const agentById = id => (AGENTS.agents || []).find(a => a.id === id);
 const gTarget = () => agentById(settings.graphTarget) ? settings.graphTarget : '';
 function gReset(){ G.router = 'idle'; G.agents = {}; G.stat = {}; G.edges = {}; G.routedTo = []; }
-const agentModel = a => a.provider === 'gemini' ? 'Gemini · ' + a.model : a.provider === 'openai' ? `GPT · ${a.auth === 'subscription' ? '訂閱' : 'API'} · ${a.model || '預設'}` : a.id === 'chatgpt' ? 'ChatGPT · 由 Claude 轉接' : 'Claude · ' + (a.model || curModel() || '預設');
+// agent 實際由誰執行：follow = 跟著主要 agent 切換的 agent。r 是某次執行的紀錄 (舊紀錄沒有 provider)
+const runsOn = (a, r) => r?.provider || (!r && a.follow && leadGpt() ? 'openai' : a.provider);
+const claudeName = m => m && modelInfo('claude', m).name;
+const claudeModel = () => isGpt(curModel()) ? '' : curModel();
+const agentModel = a => a.follow && leadGpt() ? `GPT · ${GPT.mode === 'subscription' ? '訂閱' : 'API'} · ${modelInfo('gpt', curModel().slice(4)).name || '預設'}` : a.provider === 'gemini' ? 'Gemini · ' + a.model : a.provider === 'openai' ? `GPT · ${a.auth === 'subscription' ? '訂閱' : 'API'} · ${modelInfo('gpt', a.model).name || '預設'}` : a.id === 'chatgpt' ? 'ChatGPT · 由 Claude 轉接' : 'Claude · ' + (claudeName(a.model || claudeModel()) || '預設');
 
 // ---------- Claude 登入失效 ----------
 // 與 server.py 的 AUTH_ERROR 相同；登入是 Claude Code 自己管理的，這裡只能提示使用者重新登入
@@ -1150,23 +1346,28 @@ async function loadAgents(){
   applySettings(); layoutGraph(); graphFromChat();
 }
 
-// 固定區 (Claude 的 agent) 的位置只由寬度決定；外部 agent 與「＋外部」排在它下面，展開收回都不影響固定區
+// 固定區 (Claude 的 agent) 的位置只由寬度決定；有用到的外部 agent 排在它下面，出現或收回都不影響固定區
 function layoutGraph(){
   const view = $('#graphView'), all = AGENTS.agents || [], fixed = all.filter(a => !isExt(a)), exts = all.filter(isExt);
   if (!view || !view.offsetParent) return;   // 沒顯示時不排版
-  closeExtMenu();
   const W = view.clientWidth, shown = extShown();
   gExtKey = shown.map(a => a.id).join();
   const fit = Math.max(1, Math.floor((W - 16) / (NW + 22))), perRow = Math.max(1, Math.min(fixed.length || 1, fit));
   const rows = Math.ceil(fixed.length / perRow);
-  const rootY = 30, rowY0 = 170, rowGap = NH + 56, sx = W / 2, sy = rootY + NH;
+  const leadY = 12, leadH = 50, rootY = 90, rootW = 210, rowY0 = 176, rowGap = NH + 56, sx = W / 2, sy = rootY + 30;
   gPos = {};
-  let nodes = nodeHtml('router', '🧭', AGENTS.router?.name || '主要 agent', '負責判斷訊息要交給哪個 agent', W / 2 - NW / 2, rootY), edges = '';
+  let nodes = nodeHtml('router', '🧭', AGENTS.router?.name || '中繼', '判斷訊息要交給哪個 agent (由 Claude 執行)；點一下恢復自動分派', W / 2 - rootW / 2, rootY), edges = '';
+  const dots = d => `<circle class="gdot" r="5"><animateMotion dur="1.1s" repeatCount="indefinite" path="${d}"/></circle>`
+    + `<circle class="gback" r="5"><animateMotion dur="1.1s" repeatCount="indefinite" calcMode="linear" keyPoints="1;0" keyTimes="0;1" path="${d}"/></circle>`;
+  [['claude', '✳️ Claude', -88], ['gpt', '🤖 ChatGPT', 88]].forEach(([id, name, dx]) => {
+    const x = sx + dx, y = leadY + leadH, d = `M${x},${y} C${x},${y + 16} ${sx},${rootY - 16} ${sx},${rootY}`;
+    edges += `<g class="gedge lead" data-id="router" data-lead="${id}"><path d="${d}"/>${dots(d)}</g>`;
+    nodes += `<button class="glead" role="radio" data-lead="${id}" style="left:${x - 75}px;top:${leadY}px"><b>${name}</b><small></small></button>`;
+  });
   const curve = (x, y) => `M${sx},${sy} C${sx},${sy + 55} ${x},${y - 55} ${x},${y}`;
   const place = (a, x, y, d) => {   // x：節點中心
     gPos[a.id] = {x, y: y + NH};
-    edges += `<g class="gedge" data-id="${esc(a.id)}"><path d="${d}"/>`
-      + `<circle class="gdot" r="5"><animateMotion dur="1.1s" repeatCount="indefinite" path="${d}"/></circle></g>`;
+    edges += `<g class="gedge" data-id="${esc(a.id)}"><path d="${d}"/>${dots(d)}</g>`;
     nodes += nodeHtml(a.id, a.icon || '🤖', a.name || a.id, a.description || '', x - NW / 2, y);
   };
   fixed.forEach((a, i) => {
@@ -1175,32 +1376,28 @@ function layoutGraph(){
     place(a, x, y, curve(x, y));
   });
   let bottom = rows ? rowY0 + (rows - 1) * rowGap + NH : rowY0 - 40;
-  if (exts.length){
-    const y0 = bottom + 40, gaps = rows === 1 ? perRow - 1 : 0, pill = shown.length < exts.length ? [null] : [];   // null = ＋外部
+  const revBottom = fixed.some(a => a.discuss) ? bottom + 14 : 0;   // 審查標籤的空間固定保留 (外部那排也往下讓)，開關 AI 討論時不用重排
+  if (shown.length){
+    const y0 = bottom + (revBottom ? 58 : 40), gaps = rows === 1 ? perRow - 1 : 0;
     let slots;
-    if (gaps > exts.length){   // 線從固定節點之間的空隙穿過；每個外部 agent 有自己的位置，「＋外部」在最後
+    if (gaps >= exts.length){   // 線從固定節點之間的空隙穿過；每個外部 agent 有自己的位置
       const first = Math.max(1, Math.floor((gaps - exts.length) / 2) + 1);
-      slots = [...exts, null].map((a, i) => {
+      slots = exts.map((a, i) => {
         const x = W / perRow * (first + i);
         return {a, x, y: y0, d: `M${sx},${sy} C${sx},${sy + 35} ${x},${rowY0 - 35} ${x},${rowY0} L${x},${y0}`};
-      }).filter(s => s.a ? shown.includes(s.a) : pill.length);
+      }).filter(s => shown.includes(s.a));
     } else {                   // 畫面較窄：在下面依序排列
-      const items = [...shown, ...pill];
-      slots = items.map((a, i) => {
-        const r = Math.floor(i / fit), x = W / Math.min(fit, items.length - r * fit) * (i % fit + .5), y = y0 + r * rowGap;
+      slots = shown.map((a, i) => {
+        const r = Math.floor(i / fit), x = W / Math.min(fit, shown.length - r * fit) * (i % fit + .5), y = y0 + r * rowGap;
         return {a, x, y, d: curve(x, y)};
       });
     }
     for (const s of slots){
-      if (s.a) place(s.a, s.x, s.y, s.d);
-      else {
-        edges += `<path class="gextedge" d="${s.d}"/>`;
-        nodes += `<button class="gext" aria-haspopup="menu" aria-expanded="false" title="選擇外部模型直接對話" style="left:${s.x - 48}px;top:${s.y}px">＋外部</button>`;
-      }
-      bottom = Math.max(bottom, s.y + (s.a ? NH : 30));
+      place(s.a, s.x, s.y, s.d);
+      bottom = Math.max(bottom, s.y + NH);
     }
   }
-  gBase = bottom + 22;
+  gBase = Math.max(bottom, revBottom) + 22;
   $('#gEdges').innerHTML = '<g id="gPathEdges"></g>' + edges;
   gPathKey = '';
   $('#gNodes').innerHTML = nodes;
@@ -1208,14 +1405,14 @@ function layoutGraph(){
 }
 function nodeHtml(id, icon, name, desc, x, y){
   return `<div class="gnode${id === 'router' ? ' root' : ''}" data-id="${esc(id)}" style="left:${x}px;top:${y}px" title="${esc(desc)}">`
-    + `<div class="gname">${esc(icon)} ${esc(name)}</div><div class="gmod"></div><div class="gstat"></div></div>`;
+    + `<div class="gname">${esc(icon)} ${esc(name)}</div><div class="gmod"></div><div class="gstat"></div>${agentById(id)?.discuss ? '<div class="grev" hidden></div>' : ''}</div>`;
 }
 
 // ---------- 外部 agent (Gemini、ChatGPT) ----------
-// 平常收在「＋外部」；目前對話用過、或正選為對話對象時才顯示分支。
+// 平常不顯示；使用者在訊息裡點名、由中繼分派過去之後，才在這個對話顯示分支，可以點它繼續對話。
 // 只看分派紀錄，所以圖片處理 agent 用工具呼叫 Gemini 不算
-const agentFamily = a => a.provider === 'gemini' ? 'Gemini' : a.provider === 'openai' || a.id === 'chatgpt' ? 'ChatGPT' : 'Claude';
-const isExt = a => agentFamily(a) !== 'Claude';
+const agentFamily = (a, r) => ({gemini: 'Gemini', openai: 'ChatGPT'})[runsOn(a, r)] || (a.id === 'chatgpt' ? 'ChatGPT' : 'Claude');
+const isExt = a => a.provider !== 'claude' || a.id === 'chatgpt';   // 看設定，不看目前由誰執行
 var gExtKey = '';
 function extUsed(){
   const c = cur(), used = new Set();
@@ -1233,32 +1430,20 @@ function resetExtTarget(){
   if (!a || !isExt(a) || (store.current && !cur()?.messages) || extUsed().has(a.id)) return;
   settings.graphTarget = ''; saveSettings(); applySettings();
 }
-function closeExtMenu(){ $('#extMenu').hidden = true; $('.gext')?.setAttribute('aria-expanded', 'false'); }
-function openExtMenu(btn){
-  const menu = $('#extMenu'), shown = new Set(extShown().map(a => a.id));
-  menu.innerHTML = AGENTS.agents.filter(a => isExt(a) && !shown.has(a.id)).map(a =>
-    `<button role="menuitem" data-id="${esc(a.id)}">${esc((a.icon || '🤖') + ' ' + (a.name || a.id))}<small>${esc(a.unavailable || agentModel(a))}</small></button>`).join('');
-  menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
-  const r = btn.getBoundingClientRect(), h = menu.offsetHeight, w = menu.offsetWidth;
-  menu.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
-  menu.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
-  menu.querySelector('button')?.focus();
-}
-$('#extMenu').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  closeExtMenu();
-  const a = agentById(b.dataset.id);
-  if (a?.provider === 'gemini' && a.unavailable) openGemSetup();   // 還沒有 key，先去設定
-  else if (a?.provider === 'openai' && a.unavailable) openGptSetup();
-  else pickTarget(b.dataset.id);
-};
-document.addEventListener('pointerdown', e => { if (!e.target.closest('#extMenu, .gext')) closeExtMenu(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#extMenu').hidden){ closeExtMenu(); $('.gext')?.focus(); } });
 
 const STAT = {idle: '閒置', thinking: '思考中', tool: '使用工具', replying: '回覆中', done: '完成', failed: '失敗', dim: '閒置'};
 function updateGraph(){
   if (extShown().map(a => a.id).join() !== gExtKey) return layoutGraph();   // 外部分支要展開或收回 → 重新排版 (會再呼叫這裡)
-  const target = gTarget();
+  const target = gTarget(), phase = {};
+  for (const a of AGENTS.agents || []) phase[a.id] = reviewPhase(a.id);
+  const phases = Object.values(phase), back = phases.includes('back');
+  document.querySelectorAll('.glead').forEach(b => {
+    const gpt = b.dataset.lead === 'gpt', on = gpt === leadGpt();
+    b.setAttribute('aria-checked', on); b.classList.toggle('back', on && back);
+    b.lastChild.textContent = on && back ? '決定怎麼修改' : on && phases.includes('review') ? '等待審查結果' : gpt && GPT.problem ? GPT.problem
+      : on ? '主要 agent · ' + ((gpt ? modelInfo('gpt', curModel().slice(4)).name : claudeName(claudeModel())) || '預設') : '點一下切換';
+    b.title = on ? '目前的主要 agent' : '改用這個 AI 當主要 agent。同一個對話中途切換時，新的 AI 看不到前一個 AI 的內容';
+  });
   document.querySelectorAll('.gnode').forEach(n => {
     const id = n.dataset.id;
     const s = id === 'router' ? G.router : (G.agents[id] || 'idle');
@@ -1269,14 +1454,19 @@ function updateGraph(){
       const to = G.routedTo.map(agentById).filter(Boolean);
       txt = s === 'thinking' ? '判斷要交給誰' : s === 'done' && to.length ? '已分派 → ' + (to.length > 1 ? to.length + ' 個 agent' : to[0].name) : '自動分派';
     } else {
-      const a = agentById(id), off = a?.unavailable && (s === 'idle' || s === 'dim');
-      txt = G.stat[id] || (off ? a.unavailable : STAT[s]);
+      const a = agentById(id), why = a?.unavailable || (a?.follow && leadGpt() && GPT.problem), off = why && (s === 'idle' || s === 'dim');
+      txt = {review: '等待審查', back: '依審查結果修正'}[phase[id]] || G.stat[id] || (off ? why : STAT[s]);
       n.querySelector('.gmod').textContent = a ? agentModel(a) : '';
     }
     n.querySelector('.gstat').title = txt;
     n.querySelector('.gstat').textContent = txt;
   });
-  document.querySelectorAll('.gedge').forEach(e => { e.setAttribute('class', 'gedge ' + (G.edges[e.dataset.id] || '')); });
+  document.querySelectorAll('.gedge').forEach(e => {
+    const id = e.dataset.id, lead = e.dataset.lead;
+    const st = lead ? (back ? 'back' : {thinking: 'dispatch', done: 'done'}[G.router])
+      : phase[id] === 'back' ? 'back' : phase[id] === 'review' ? 'done' : G.edges[id];   // 審查時分派的線先停下來，讓審查者的標籤顯眼
+    e.setAttribute('class', 'gedge ' + (lead ? 'lead ' + ((lead === 'gpt') === leadGpt() ? 'on ' : '') : '') + (st || ''));
+  });
   drawPaths();
 }
 
@@ -1296,6 +1486,7 @@ function toolLabel(p){
   const cmd = p.input?.command || '';
   if (/tools[\\/]gemini\.py/.test(cmd)) return ['✨', 'Gemini API'];
   if (/tools[\\/]openai_chat\.py/.test(cmd)) return ['🤖', 'OpenAI API'];
+  if (reviewer(p.name)) return [reviewer(p.name)[0], reviewer(p.name)[1] + ' 審查'];
   const mcp = p.name.match(/^mcp__(.+?)__(.+)$/);
   return mcp ? ['🔌', mcp[1] + ' · ' + mcp[2]] : ['🔧', p.name];
 }
@@ -1318,7 +1509,7 @@ function pathNodes(tools, parent, live){
   return out;
 }
 // 說明文字：搜尋類顯示搜尋字串，檔案只顯示檔名
-const pathArg = p => { const i = p.input || {}, f = i.file_path || i.path; return String(i.pattern || (f && !i.command ? f.split(/[\\/]/).pop() : toolArg(p.name, i))); };
+const pathArg = p => { if (reviewer(p.name)) return verdict(p)[1]; const i = p.input || {}, f = i.file_path || i.path; return String(i.pattern || (f && !i.command ? f.split(/[\\/]/).pop() : toolArg(p.name, i))); };
 const pathHtml = nodes => nodes.length ? '<ul>' + nodes.map(n =>
   `<li><div class="prow2 ${n.state}" title="${esc(n.name + (n.desc ? '\n' + n.desc.slice(0, 500) : ''))}"><i></i><span>${n.icon} ${esc(n.name)}${n.n > 1 ? ' ×' + n.n : ''}</span><span class="d">${esc((n.desc || '').slice(0, 120))}</span></div>${pathHtml(n.kids)}</li>`).join('') + '</ul>' : '';
 // 目前要畫在圖上的那一輪：執行中看最新一則，否則看最後一次有分派的
@@ -1331,7 +1522,42 @@ function routeMsg(){
   }
   return {live};
 }
+// AI 討論進行到哪：review = 等待審查；back = 結果剛傳回主要 agent，還沒開始下一步；其他時候是空字串
+const reviewAt = new WeakMap(), BACK_MS = 2500;   // 收到結果的時間：下一步很快就開始時，傳回的動畫也至少播這麼久
+function reviewPhase(id){
+  const {live, m, route} = routeMsg();
+  if (!live || !route?.agents?.some(a => a.id === id && a.state === 'running')) return '';
+  const parts = m.parts.filter(p => p.ag === id && !p.parent), rv = parts.filter(p => p.kind === 'tool' && reviewer(p.name));
+  if (!rv.length) return '';
+  if (rv.some(p => p.result === undefined)) return 'review';
+  return rv.includes(parts[parts.length - 1]) || rv.some(p => Date.now() - (reviewAt.get(p) || 0) < BACK_MS) ? 'back' : '';
+}
+// AI 討論：在會討論的 agent 下方列出審查者。執行中顯示這一輪的進度，平常顯示上次的結論 (沒有就只列出能參與的 AI)
+function drawReviews(){
+  const {live, m, route} = routeMsg(), on = settings.discuss !== false;
+  document.querySelectorAll('.grev').forEach(el => {
+    const id = el.parentElement.dataset.id, last = {};
+    const mine = !!route && (route.agents ? route.agents.some(a => a.id === id) : route.agent === id);
+    if (mine) for (const p of m.parts) if (p.kind === 'tool' && (p.ag || route.agent) === id && reviewer(p.name)) last[reviewer(p.name)[1]] = p;
+    const asked = Object.keys(last), now = live && mine;
+    // 執行中以伺服器決定的參與者為準；同時分派給多個 agent 時不討論，所以是空的
+    const names = now || asked.length ? [...new Set([...(route.discuss || []), ...asked])] : discussOn().map(w => w.name).filter(n => n !== agentFamily(agentById(id)));
+    el.hidden = !names.length || !(on || now);
+    if (el.hidden) return;
+    const items = names.map(n => {
+      const p = last[n]; if (!p) return [n, '', '○', now ? '這一輪還沒詢問' : asked.length ? '上次沒有詢問' : '需要時會請它審查'];
+      if (p.result === undefined) return toolState(p, now) === 'running' ? [n, 'run', '', '審查中'] : [n, '', '■', '已停止'];
+      const v = verdict(p), cls = p.isError ? 'warn' : v[0], txt = v[1];   // 無法參與不算不同意
+      return [n, cls, {ok: '✓', fix: '✕', no: '✕', warn: '⚠'}[cls] || '●', (now ? '' : '上次：') + txt];
+    });
+    el.classList.toggle('review', items.some(x => x[1] === 'run'));
+    const html = '<svg><rect/></svg>' + (items.some(x => 'ok fix no warn'.includes(x[1] || '-')) ? '' : '💬') + items.map(([n, cls, mark, txt]) => `<span class="${cls}"><i>${mark}</i>${n}</span>`).join('');
+    if (el._html !== html) el.innerHTML = el._html = html;   // 沒變就不重畫，保留動畫
+    el.title = 'AI 討論：動手前請其他 AI 審查方案\n' + items.map(x => x[0] + '：' + x[3]).join('\n');
+  });
+}
 function drawPaths(){
+  drawReviews();
   const view = $('#graphView'), box = $('#gPaths');
   if (!view.offsetParent || !gBase) return;
   const {live, m, route} = routeMsg(), W = view.clientWidth, all = [];
@@ -1339,18 +1565,29 @@ function drawPaths(){
     const a = agentById(r.id); if (!a || !gPos[r.id]) continue;
     const tools = m.parts.filter(p => p.kind === 'tool' && (p.ag || route.agent) === r.id);
     const nodes = pathNodes(tools, '', live && r.state === 'running');
-    if (a.provider === 'gemini') nodes.push({icon: '✨', name: 'Gemini API', desc: a.model, state: r.state, kids: []});
-    if (a.provider === 'openai') nodes.push({icon: '🤖', name: 'Codex', desc: agentModel(a), state: r.state, kids: []});
-    all.push({a, r, nodes, tab: agentFamily(a), pos: gPos[r.id]});
+    if (runsOn(a, r) === 'gemini') nodes.push({icon: '✨', name: 'Gemini API', desc: a.model, state: r.state, kids: []});
+    if (runsOn(a, r) === 'openai') nodes.push({icon: '🤖', name: 'Codex', desc: r.model || agentModel(a), state: r.state, kids: []});
+    all.push({a, r, nodes, tab: agentFamily(a, r), pos: gPos[r.id]});
+  }
+  // 平常收起，點「對話對象」旁的小圖示才展開；收起時用顏色提示執行中或失敗
+  const btn = $('#gDetail'), sel = document.querySelector('.gnode.sel'), open = !!settings.graphDetail;
+  btn.hidden = !all.length || !sel;
+  if (!btn.hidden){
+    const root = sel.dataset.id === 'router', states = all.flatMap(l => [l.r.state, ...l.nodes.map(x => x.state)]);
+    btn.className = states.includes('running') ? 'running' : states.includes('failed') ? 'failed' : '';
+    btn.setAttribute('aria-expanded', open);
+    btn.title = (open ? '收起' : '查看') + '底層路徑：用了哪些工具與 subagent';
+    btn.style.left = Math.min(W - 22, sel.offsetLeft + (root ? sel.offsetWidth + 84 : sel.offsetWidth / 2 + 38)) + 'px';
+    btn.style.top = sel.offsetTop + (root ? 6 : -25) + 'px';
   }
   // 模型分頁：這一輪有用到的才出現；選過的分頁不在時顯示第一個
-  const tabs = ['Claude', 'Gemini', 'ChatGPT'].filter(t => all.some(l => l.tab === t));
+  const tabs = !open ? [] : ['Claude', 'Gemini', 'ChatGPT'].filter(t => all.some(l => l.tab === t));
   const tab = tabs.includes(gTab) ? gTab : tabs[0];
   const tabHtml = tabs.map(t => {
     const st = all.filter(l => l.tab === t).map(l => l.r.state);
     return `<button role="tab" data-tab="${t}" aria-selected="${t === tab}" class="${['running', 'failed', 'stopped'].find(x => st.includes(x)) || 'done'}"><i></i>${t}</button>`;
   }).join('');
-  const lanes = all.filter(l => l.tab === tab), y0 = gBase + (tabs.length ? TAB_H : 0);
+  const lanes = open ? all.filter(l => l.tab === tab) : [], y0 = gBase + (tabs.length ? TAB_H : 0);
   lanes.sort((p, q) => p.pos.x - q.pos.x);
   const n = lanes.length, wrap = n > 1 && W / n < 170, w = Math.min(340, W / (n || 1));
   let edges = '';
@@ -1410,6 +1647,11 @@ function showRoute(p, live){
     G.edges[a.id] = p.direct ? '' : a.state === 'running' ? 'dispatch' : a.state === 'failed' ? 'failed' : 'done';
   }
 }
+function pickLead(id){
+  if (running?.chatId === store.current && store.current) return;   // 執行中不能換
+  if (id === 'gpt' && GPT.problem) return openGptSetup();
+  settings.lead = id === 'gpt' ? 'gpt' : ''; saveSettings(); applySettings(); inp.focus();
+}
 function pickTarget(id){
   settings.graphTarget = id === 'router' ? '' : id;
   saveSettings(); applySettings(); inp.focus();
@@ -1429,14 +1671,16 @@ async function openChat(c){
   if (store.current === c.id || !store.current){ resetExtTarget(); renderChat(); }
 }
 $('#mode').onchange = () => { settings.mode = $('#mode').value; saveSettings(); applySettings(); };
+$('#cli').onchange = e => pickCli(e.target.value);
 $('#modeChip').onclick = () => {   // claude → graph → shell → claude
   settings.mode = {claude: 'graph', graph: 'shell', shell: 'claude'}[settings.mode || 'claude'] || 'claude';
   saveSettings(); applySettings();
 };
-$('#gNodes').addEventListener('click', e => { const n = e.target.closest('.gnode'), x = e.target.closest('.gext');
+$('#gNodes').addEventListener('click', e => { const n = e.target.closest('.gnode'), l = e.target.closest('.glead');
+  if (l) return pickLead(l.dataset.lead);
   if (n) pickTarget(n.dataset.id);
-  else if (x) $('#extMenu').hidden ? openExtMenu(x) : closeExtMenu();
 });
+$('#gDetail').onclick = () => { settings.graphDetail = !settings.graphDetail; saveSettings(); drawPaths(); };
 $('#gTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b){ gTab = b.dataset.tab; drawPaths(); } });
 window.addEventListener('resize', () => { if (settings.mode === 'graph') drawPaths(); });
 $('#gCollapse').onclick = () => { settings.graphCollapsed = !settings.graphCollapsed; saveSettings(); applySettings(); };
@@ -1445,15 +1689,35 @@ new ResizeObserver(() => { const w = $('#graphView').clientWidth; if (w && w !==
 $('#graphToggle').onchange =e => { settings.mode = e.target.checked ? 'graph' : 'claude'; saveSettings(); applySettings(); };
 // 右側一次只開一個面板；name 是 'tools'、'mcp' 或 '' (全部關閉)
 function openPanel(name){ settings.toolsOpen = name === 'tools'; settings.mcpOpen = name === 'mcp'; saveSettings(); applySettings(); }
+$('#discussWho').onchange = e => {
+  const off = new Set(settings.discussOff || []);
+  off[e.target.checked ? 'delete' : 'add'](e.target.value);
+  settings.discussOff = [...off]; saveSettings(); applySettings();
+};
+$('#discussToggle').onchange = e => { settings.discuss = e.target.checked; saveSettings(); applySettings(); };
 $('#toggleTools').onclick = () => openPanel(settings.toolsOpen ? '' : 'tools');
 $('#toggleMcp').onclick = () => openPanel(settings.mcpOpen ? '' : 'mcp');
 $('#closeTools').onclick = $('#closeMcp').onclick = () => openPanel('');
-$('#pm').onchange = () => { settings.pm = $('#pm').value; saveSettings(); };
+$('#pm').onchange = () => { settings[pmIsGpt() ? 'pmGpt' : 'pm'] = $('#pm').value; saveSettings(); };
+$('#modelBtn').onclick = () => $('#modelMenu').hidden ? openModelMenu() : closeModelMenu();
+$('#modelMenu').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.act){ openModelMenu(true); return; }
+  closeModelMenu(); $('#model').value = b.dataset.v; $('#model').onchange(); if (b.dataset.v !== 'setup-gpt') $('#modelBtn').focus();
+};
+$('#modelMenu').onkeydown = e => {
+  const all = [...$('#modelMenu').querySelectorAll('button')], i = all.indexOf(document.activeElement);
+  const to = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: all.length - 1}[e.key];
+  if (to !== undefined){ e.preventDefault(); all[(to + all.length) % all.length].focus(); }
+  else if (e.key === 'Escape'){ closeModelMenu(); $('#modelBtn').focus(); }
+  else if (e.key === 'Tab') closeModelMenu();
+};
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#modelMenu, #modelBtn')) closeModelMenu(); });
+window.addEventListener('resize', closeModelMenu);
 $('#model').onchange = () => {
-  if ($('#model').value === 'setup-gemini') return openGemSetup();   // 還沒有 key，模型維持原本的選擇
-  if ($('#model').value === 'setup-gpt') return openGptSetup();
-  settings.model = $('#model').value;
-  if (famOf(settings.model) !== 'Claude') settings.mode = 'claude';   // 圖形模式的模型選單只給 Claude agent 用，選其他家就切到對話模式
+  if ($('#model').value === 'setup-gpt') return openGptSetup();   // 授權失效，模型維持原本的選擇
+  if (settings.mode === 'graph' && leadGpt()) settings.leadModel = $('#model').value;
+  else settings.model = $('#model').value;
   saveSettings(); applySettings();
 };
 $('#cwd').onchange = () => {
@@ -1560,7 +1824,7 @@ async function send(){
   if (c && !c.messages){
     try { await loadChat(c); } catch(e){ alert('載入對話失敗: ' + e.message); return; }
   }
-  const model = curModel(), gem = isGem(model), gpt = isGpt(model);
+  const model = curModel(), gem = isGem(model), gpt = mode === 'claude' && isGpt(model);
   // 換模式，或在 Claude、ChatGPT、Gemini 之間切換 (彼此沒有對方的記憶) → 開新對話
   if (!c || (c.messages.length && ((c.mode && c.mode !== mode) || (mode === 'claude' && chatFam(c) !== famOf(model))))){
     c = {id: uid(), title: '', mode, messages: [], sessionId: null, agentSessions: {}, cwd, updated: Date.now()};
@@ -1589,9 +1853,10 @@ async function send(){
     const res = await fetch('/api/chat', {method:'POST', headers:H, signal: ctrl.signal, body: JSON.stringify({
       run_id: runId, mode, message: text, files: imgs.map(i => i.file),
       session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
-      agent_history: histories,
+      agent_history: histories, discuss: mode === 'graph' && settings.discuss !== false && discussWho().filter(w => w.on).map(w => w.id),
       skill: c.description || '', skill_title: c.title || '',
-      permission_mode: settings.pm || 'default', model, history, cwd: c.cwd || ''
+      permission_mode: (pmIsGpt() ? settings.pmGpt : settings.pm) || 'default',
+      permissions: {claude: settings.pm || 'default', gpt: settings.pmGpt || 'default'}, model, history, cwd: c.cwd || ''
     })});
     if (!res.ok || !res.body){
       const j = await res.json().catch(() => ({error: res.statusText}));
@@ -1655,16 +1920,16 @@ function handle(ev, c, am, st){
     st.route = st.route || am.parts[am.parts.push({kind: 'route'}) - 1];
     const runs = ev.agents.map(a => ({...a, state: 'running', model: agentById(a.id) ? agentModel(agentById(a.id)) : ''}));
     Object.assign(st.route, {agents: runs, agent: runs[0].id, name: runs[0].name, icon: runs[0].icon, task: runs[0].task,
-      reason: ev.reason, fallback: ev.fallback, duration_ms: ev.duration_ms, tokens: tokenInfo(ev.usage), direct: !!ev.direct});
+      discuss: ev.discuss, reason: ev.reason, fallback: ev.fallback, duration_ms: ev.duration_ms, tokens: tokenInfo(ev.usage), direct: !!ev.direct});
     st.ag = {};
-    for (const run of runs) st.ag[run.id] = {run, deltaMsgs: new Set(), curText: null, tools: {}, gemini: agentById(run.id)?.provider === 'gemini', gpt: agentById(run.id)?.provider === 'openai'};
+    for (const run of runs) st.ag[run.id] = {run, deltaMsgs: new Set(), curText: null, tools: {}, gemini: run.provider === 'gemini', gpt: run.provider === 'openai'};
     if (running?.chatId === store.current){ gReset(); showRoute(st.route, true); updateGraph(); }
     return;
   }
   if (ev.type !== 'claude') return;
   const d = ev.data, aid = s.run?.id;
   if (d.session_id){
-    if (aid){ c.agentSessions = c.agentSessions || {}; c.agentSessions[aid] = d.session_id; }   // 每個 agent 各自的 session
+    if (aid){ c.agentSessions = c.agentSessions || {}; c.agentSessions[s.gpt && agentById(aid)?.follow ? aid + '@gpt' : aid] = d.session_id; }   // 每個 agent 各自的 session
     else c.sessionId = d.session_id;
   }
   if (d.type === 'system'){   // subagent 開始 / 結束
@@ -1678,12 +1943,12 @@ function handle(ev, c, am, st){
     else if (e.type === 'content_block_start'){
       s.curText = null;
       const b = e.content_block || {};
-      if (aid && b.type === 'tool_use') gSet(aid, 'tool', '使用工具：' + b.name);
+      if (aid && b.type === 'tool_use') gSet(aid, 'tool', reviewer(b.name) ? '與其他 AI 討論' : '使用工具：' + b.name);
       else if (aid && b.type === 'thinking') gSet(aid, 'thinking');
     }
     else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta'){
-      if (aid) gSet(aid, 'replying');
       if (!s.curText){ s.curText = push({kind:'text', text:''}); }
+      if (aid) gSet(aid, 'replying');
       s.curText.text += e.delta.text;
       if (s.curMsg) s.deltaMsgs.add(s.curMsg);
     }
@@ -1699,7 +1964,9 @@ function handle(ev, c, am, st){
     for (const b of (Array.isArray(d.message?.content) ? d.message.content : [])){
       if (b.type === 'tool_result' && aid && !parent) gSet(aid, 'thinking');
       if (b.type === 'tool_result' && s.tools[b.tool_use_id]){
-        s.tools[b.tool_use_id].result = b.content ?? ''; s.tools[b.tool_use_id].isError = !!b.is_error;
+        const p = s.tools[b.tool_use_id];
+        if (reviewer(p.name)){ reviewAt.set(p, Date.now()); setTimeout(updateGraph, BACK_MS + 50); }
+        p.result = b.content ?? ''; s.tools[b.tool_use_id].isError = !!b.is_error;
       }
     }
   } else if (d.type === 'result'){
@@ -1719,7 +1986,7 @@ function handle(ev, c, am, st){
     }
     push({kind:'meta', text: bits.join(' · '), title: tk?.title});
   }
-  if (aid && running?.chatId === store.current && (d.type !== 'stream_event')) drawPaths();
+  if (aid && running?.chatId === store.current && (d.type !== 'stream_event')) updateGraph();
 }
 
 // ---------- misc ----------
@@ -1746,14 +2013,14 @@ function askToken(){
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude && famOf(curModel()) === 'Claude'){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 13;
+    const SERVER_API = 18;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';
       w.hidden = false;
     }
   } catch(e){}
-  applySettings(); loadAgents().then(resetExtTarget); loadGemini(); loadGpt();
+  applySettings(); loadAgents().then(resetExtTarget); loadGemini(); loadGpt(); loadModels('claude');
   try {
     await migrateLocal();
     await refreshList();

@@ -28,7 +28,6 @@ const node=id=>document.querySelector(`.gnode[data-id="${id}"]`),lanes=()=>[...d
 // 固定區：主要 agent 與 Claude 的 agent 的位置和連線
 const isFix=id=>id==='router'||!isExt(agentById(id));
 const top_=()=>[...document.querySelectorAll('.gnode')].filter(n=>isFix(n.dataset.id)).map(n=>n.dataset.id+n.style.left+n.style.top).join()+[...document.querySelectorAll('.gedge')].filter(e=>isFix(e.dataset.id)).map(e=>e.firstChild.getAttribute('d')).join();
-const pill=()=>document.querySelector('.gext'),menu=()=>[...document.querySelectorAll('#extMenu button')];
 const tabs=()=>[...document.querySelectorAll('#gTabs button')],tab=t=>{tabs().find(b=>b.dataset.tab===t).click()};
 const active=()=>tabs().find(b=>b.getAttribute('aria-selected')==='true')?.dataset.tab;
 const go=x=>{inp.value=x;return send()};
@@ -40,7 +39,10 @@ ok('沒有執行時不畫底層路徑',lanes().length===0&&tabs().length===0);
 let p=go('PAIR 1');await W(()=>G.agents.gem==='done');
 ok('同時執行時狀態各自獨立',G.agents.cl==='thinking'&&node('f1').classList.contains('dim')&&!node('slow'));
 ok('分頁即時顯示狀態',tabs().map(b=>b.dataset.tab+':'+b.className).join()==='Claude:running,Gemini:done',tabs().map(b=>b.dataset.tab+':'+b.className));
-await p;
+const det=$('#gDetail');det.click();
+ok('收起底層路徑，執行中用顏色提示',lanes().length===0&&tabs().length===0&&$('#graphView').offsetHeight===gBase&&det.className==='running'&&!det.hidden&&top_()===before,det.className);
+await p;ok('收起時狀態仍會更新',det.className===''&&det.getAttribute('aria-expanded')==='false'&&JSON.parse(localStorage.cg_settings).graphDetail===false,det.className);
+det.click();ok('點開',lanes().length===1&&det.getAttribute('aria-expanded')==='true');
 ok('回覆分開顯示',document.querySelectorAll('.agsec').length===2);
 ok('預設顯示第一個分頁',active()==='Claude'&&lanes().length===1&&lanes()[0].textContent.includes('沒有使用工具'));
 tab('Gemini');ok('Gemini agent 的底層是 Gemini API',active()==='Gemini'&&lanes().length===1&&lanes()[0].textContent.includes('Gemini API'));
@@ -77,7 +79,7 @@ ok('高度有上限，沒有撐出網頁捲軸',$('#graphView').offsetHeight>h0&
 ok('路徑連到 agent',document.querySelectorAll('.pedge.done').length===1);
 const key=$('#gPaths').textContent;store.chats=[];await refreshList();await openChat(store.chats.find(x=>x.id===c.id));
 ok('重新載入後可重畫',$('#gPaths').textContent===key&&key.includes('Nested'));
-$('#newChat').click();ok('新對話會清空',lanes().length===0&&$('#graphView').offsetHeight===h0);
+$('#newChat').click();ok('新對話會清空',lanes().length===0&&$('#gDetail').hidden&&$('#graphView').offsetHeight===h0);
 p=go('SLOW');await W(()=>G.agents.slow==='replying');await stop();await p;
 ok('停止',document.querySelectorAll('.agsec.stopped').length===2&&!running);
 pickTarget('gem');await go('hi');ok('直接對話',active()==='Gemini'&&$('#msgs').textContent.includes('你好世界')&&lanes().length===1);
@@ -99,7 +101,7 @@ def run_page(script, timeout=60, shot=None, height=950, width=1300):
     with open(os.path.join(server.BASE, "static", "index.html"), encoding="utf-8") as f:
         html = f.read()
     i = html.index("<script>")
-    pre = ('<script>localStorage.setItem("cg_settings",\'{"mode":"graph"}\');'
+    pre = ('<script>localStorage.setItem("cg_settings",\'{"mode":"graph","graphDetail":true}\');'
            'if(location.hash)localStorage.setItem("cg_current",location.hash.slice(1))</script>')
     post = ("<script>if(!location.hash)(async()=>{" + HELPERS + "try{" + script +
             "}catch(e){ok('例外',false,e.stack)}"
@@ -134,35 +136,30 @@ await W(()=>GEM.configured&&node('coder')&&document.activeElement===inp);
 const ids=()=>[...document.querySelectorAll('.gnode')].map(n=>n.dataset.id).join(),FIX='router,coder,writer,analyst,image,general';
 const before=top_(),h0=$('#graphView').offsetHeight,edgeOn=id=>document.querySelector(`.gedge[data-id="${id}"]`).classList.contains('done');
 ok('固定區只有五個 agent',ids()===FIX,ids());
-ok('平常收成＋外部',pill()?.textContent==='＋外部'&&$('#extMenu').hidden);
-pill().click();ok('點開可選 Gemini 與 ChatGPT',!$('#extMenu').hidden&&menu().map(b=>b.dataset.id).join()==='chatgpt,gemini');
-const r=$('#extMenu').getBoundingClientRect();ok('選單在畫面內',r.top>=0&&r.bottom<=innerHeight&&r.right<=innerWidth);
-document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));ok('Esc 關閉選單',$('#extMenu').hidden);
-pill().click();menu().find(b=>b.dataset.id==='gemini').click();
-ok('選了就成為對話對象',settings.graphTarget==='gemini'&&node('gemini').classList.contains('sel')&&!node('chatgpt')&&inp.placeholder.includes('Gemini'));
+ok('沒有＋外部按鈕',!$('#graphView').textContent.includes('外部')&&$('#graphView').offsetHeight===gBase);
+pickTarget('gemini');ok('選了就成為對話對象',settings.graphTarget==='gemini'&&node('gemini').classList.contains('sel')&&!node('chatgpt')&&inp.placeholder.includes('Gemini'));
 pickTarget('router');ok('沒送出就改回自動分派會收回',ids()===FIX);
-pill().click();menu().find(b=>b.dataset.id==='gemini').click();
+pickTarget('gemini');
 await go('hi');const c=cur();
 ok('直接對話由 Gemini 回覆',$('#msgs').textContent.includes('你好世界')&&node('gemini').classList.contains('done')&&active()==='Gemini');
 pickTarget('router');ok('用過就保留',!!node('gemini')&&node('gemini').classList.contains('done'));
+node('gemini').click();ok('出現後可以點它直接對話',settings.graphTarget==='gemini');pickTarget('router');
 const add=(id,parts=[])=>{c.messages.push({role:'user',text:'q'},{role:'assistant',parts:[{kind:'route',agent:id,agents:[{id,name:id,state:'done'}]},...parts]});renderChat()};
 add('image',[{kind:'tool',id:'g1',ag:'image',name:'Bash',input:{command:'python C:/p/tools/gemini.py image x'},result:'r'}]);
 ok('這一輪沒參與就不亮',node('gemini').classList.contains('idle')&&!edgeOn('gemini')&&node('image').classList.contains('done')&&edgeOn('image'));
 ok('圖片處理呼叫 Gemini 算在 Claude 分頁',tabs().map(b=>b.dataset.tab).join()==='Claude'&&lanes()[0].textContent.includes('Gemini API'));
 add('chatgpt',[{kind:'tool',id:'o1',ag:'chatgpt',name:'Bash',input:{command:'python C:/p/tools/openai_chat.py ask x'},result:'r'}]);
-ok('ChatGPT 分支與分頁',node('chatgpt').classList.contains('done')&&edgeOn('chatgpt')&&!!node('gemini')&&!pill()&&tabs().map(b=>b.dataset.tab).join()==='ChatGPT'&&lanes()[0].textContent.includes('OpenAI API'));
+ok('ChatGPT 分支與分頁',node('chatgpt').classList.contains('done')&&edgeOn('chatgpt')&&!!node('gemini')&&tabs().map(b=>b.dataset.tab).join()==='ChatGPT'&&lanes()[0].textContent.includes('OpenAI API'));
 ok('展開外部分支時固定區不動',top_()===before);
 const nd=[...document.querySelectorAll('.gnode')].map(n=>n.getBoundingClientRect());
 ok('節點沒有重疊',nd.every((a,i)=>nd.every((b,j)=>i===j||a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top)));
 await saveChat(c);$('#newChat').click();
-ok('開新對話時收回',ids()===FIX&&!!pill()&&tabs().length===0&&$('#graphView').offsetHeight===h0&&top_()===before);
+ok('開新對話時收回',ids()===FIX&&tabs().length===0&&$('#graphView').offsetHeight===h0&&top_()===before);
 await openChat(c);ok('切回原對話會再出現',!!node('gemini')&&!!node('chatgpt'));
 c.messages=[{role:'user',text:'q'},{role:'assistant',parts:[{kind:'route',agent:'image',agents:[{id:'image',name:'i',state:'done'}]},{kind:'tool',id:'g1',ag:'image',name:'Bash',input:{command:'python C:/p/tools/gemini.py image x'},result:'r'}]}];renderChat();
 ok('只有圖片處理用 Gemini 時不顯示分支',ids()===FIX);
-$('#newChat').click();pill().click();menu().find(b=>b.dataset.id==='chatgpt').click();$('#newChat').click();
+$('#newChat').click();pickTarget('chatgpt');$('#newChat').click();
 ok('選了沒用，開新對話也收回',settings.graphTarget===''&&ids()===FIX);
-AGENTS.agents.find(a=>a.id==='gemini').unavailable='尚未設定 key';pill().click();menu().find(b=>b.dataset.id==='gemini').click();
-ok('Gemini 沒有 key 時帶去設定',settings.mcpOpen&&!settings.toolsOpen&&settings.graphTarget===''&&document.activeElement===$('#gemKey'));
 openPanel('');
 """
 
@@ -174,22 +171,34 @@ openPanel('');ok('面板預設可全部關閉',shown()==='');
 $('#toggleTools').click();ok('工具面板沒有 ChatGPT、Gemini',shown()==='#tools'&&!$('#tools #gptCard')&&!$('#tools #gemCard')&&!!$('#tools #pluginCard'),shown());
 $('#toggleMcp').click();ok('MCP 面板有 ChatGPT、Gemini，並取代工具面板',shown()==='#mcp'&&$('#mcp #gptCard').offsetHeight>0&&$('#mcp #gemCard').offsetHeight>0,shown());
 $('#closeMcp').click();ok('可關閉 MCP 面板',shown()==='');openPanel('tools');
-const opts=()=>[...$('#gptModels').children].map(o=>o.value).join();
-ok('沒有 key 時選單帶去設定',opts()==='setup-gpt'&&$('#gptStatus').textContent==='還沒有設定 API key',opts());
-$('#model').value='setup-gpt';$('#model').onchange();ok('設定授權會打開 MCP 面板',shown()==='#mcp');ok('游標移到 key 欄位',document.activeElement===$('#gptKey')&&settings.model!=='setup-gpt');
+const opts=()=>[...$('#gptModels').children].map(o=>o.value).join(),cli=v=>{$('#cli').value=v;$('#cli').onchange({target:$('#cli')})};
+const vis=()=>[...$('#model').children].filter(g=>!g.hidden).map(g=>g.id).join(),clis=()=>[...$('#cli').options].map(o=>o.textContent+(o.disabled?'!':'')).join();
+ok('CLI 模式預設是 Claude',$('#mode').selectedOptions[0].textContent==='CLI 模式'&&$('#cli').value==='Claude'&&vis()==='claudeModels'&&$('#modeChip').textContent.includes('Claude CLI'));
+ok('GPT 還沒授權、Gemini 不能選',clis()==='Claude,GPT (Codex)（尚未設定 key）,Gemini（之後擴充）!',clis());
+cli('ChatGPT');ok('還沒授權會打開 MCP 面板，CLI 不變',shown()==='#mcp'&&$('#cli').value==='Claude'&&!isGpt(settings.model));ok('游標移到 key 欄位',document.activeElement===$('#gptKey'));
 $('#gptKey').value='bad-key-1234567890';$('#gptSave').click();await W(()=>$('#gptStatus').textContent.startsWith('⚠'));
 ok('錯誤的 key 會提示',$('#gptStatus').textContent.includes('無效')&&!$('#gptKey').disabled);
 $('#gptKey').value='good-key-1234567890';$('#gptSave').click();await W(()=>!GPT.problem);
 ok('設定 key 後可選模型',opts()==='gpt:,gpt:gpt-6.1,gpt:gpt-5-codex'&&$('#gptKey').value===''&&!$('#gptRemove').hidden,opts());
+$('#model').value='opus';$('#model').onchange();cli('ChatGPT');
+ok('切到 GPT 只列 GPT 模型',$('#cli').value==='ChatGPT'&&settings.model==='gpt:'&&$('#model').value==='gpt:'&&vis()==='gptModels',vis());
 $('#model').value='gpt:gpt-6.1';$('#model').onchange();
-ok('選了 GPT 仍可調整權限',$('#pmField').style.display===''&&$('#modeChip').textContent.includes('ChatGPT'));
+cli('Claude');ok('切回 Claude 記得原本的模型',settings.model==='opus'&&vis()==='claudeModels');
+cli('ChatGPT');ok('再切到 GPT 也記得',settings.model==='gpt:gpt-6.1');
+settings.mode='graph';applySettings();ok('圖形模式沒有 CLI 選單，只列 Claude 模型',$('#cliField').offsetWidth===0&&vis()==='claudeModels');
+settings.mode='claude';applySettings();ok('回到 CLI 模式仍是 GPT',$('#cli').value==='ChatGPT');
+ok('選了 GPT 仍可調整權限',$('#pmField').style.display===''&&$('#modeChip').textContent.includes('GPT CLI'));
 await go('hi');const c=cur();
 ok('回覆與工具顯示',$('#msgs').textContent.includes('GPT-REPLY')&&document.querySelectorAll('#msgs .tool').length===2&&!$('#msgs').textContent.includes('NOISE')&&!document.querySelector('#msgs .err'));
 ok('記住 Codex 的 session',c.sessionId.startsWith('codex:')&&c.gpt==='gpt:gpt-6.1');
+await go('/mcp');ok('GPT 的斜線指令在同一個對話執行',cur()===c&&document.querySelector('#msgs .term').textContent.includes('CODEX mcp list')&&c.sessionId.startsWith('codex:'));c.messages.splice(-2);
 await go('again');ok('同一對話續聊',cur()===c&&c.messages.length===4);
 await go('LIMIT');ok('錯誤不會顯示 Claude 登入提示',document.querySelector('#msgs .err')&&!$('#msgs').textContent.includes('claude auth login'));
 settings.model='';applySettings();ok('切回 Claude 會提示開新對話',inp.placeholder.includes('Claude 看不到'));
-await openChat(c);ok('切回對話時模型跟著切',settings.model==='gpt:gpt-6.1');
+await openChat(c);ok('切回對話時模型跟著切',settings.model==='gpt:gpt-6.1'&&$('#cli').value==='ChatGPT');
+const old={id:'oldgem',mode:'claude',title:'g',gemini:'gemini:gemini-3.8-flash',messages:[{role:'user',text:'q'},{role:'assistant',parts:[{kind:'text',text:'a'}]}]};store.chats.push(old);
+await openChat(old);ok('以前的 Gemini 對話仍可打開',$('#cli').value==='Gemini'&&settings.model===old.gemini);
+$('#newChat').click();ok('開新對話回到 Claude',$('#cli').value==='Claude'&&settings.model==='');await openChat(c);
 const radio=v=>document.querySelector(`[name=gptMode][value=${v}]`);
 radio('subscription').click();await W(()=>GPT.mode==='subscription');
 ok('切到訂閱顯示登入',!$('#gptLogin').hidden&&$('#gptForm').style.display==='none'&&$('#gptStatus').textContent==='還沒有登入');
@@ -213,6 +222,127 @@ ok('網頁沒有捲軸',document.documentElement.scrollHeight<=innerHeight,docum
 ok('路徑區沒有橫向捲軸',$('#gPaths').offsetHeight===$('#gPaths').clientHeight);
 ok('輸入框看得到',$('#composer').getBoundingClientRect().bottom<=innerHeight+1);
 ok('對話區有空間',$('#scroll').offsetHeight>=75,$('#scroll').offsetHeight);
+"""
+# 審查標籤不能蓋到節點或「對話對象」字樣
+REVIEW_LAYOUT = r"""
+await W(()=>GEM.configured&&!GPT.problem&&node('coder')&&document.activeElement===inp);
+const box=e=>e.getBoundingClientRect(),hit=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
+for(const id of ['router','coder','gemini','general']){
+  pickTarget(id);
+  const revs=[...document.querySelectorAll('.grev')].filter(e=>!e.hidden).map(box),s=box(document.querySelector('.gnode.sel'));
+  const lab={left:s.left+40,right:s.right-40,top:s.top-22,bottom:s.top-8};
+  const others=[...document.querySelectorAll('.gnode,.glead')].map(box).concat(lab);
+  const heads=[...document.querySelectorAll('.glead,.gnode')].map(box);ok(id+' 節點沒有重疊',!heads.some((a,i)=>heads.some((b,j)=>i<j&&hit(a,b))));
+  ok(id+' 標籤沒有重疊',revs.length===3&&!revs.some((r,i)=>others.some(o=>hit(r,o))||revs.some((q,j)=>i!==j&&hit(r,q))),revs.length);
+}
+pickTarget('router');
+const rv=(id,ai,t)=>({kind:'tool',id,ag:'coder',name:'mcp__ai_discuss__ask_'+ai,input:{goal:'g'},result:t});
+const c={id:'layout1',mode:'graph',title:'t',messages:[{role:'user',text:'q'},{role:'assistant',parts:[
+  {kind:'route',agent:'coder',name:'程式開發',discuss:['ChatGPT','Gemini'],agents:[{id:'coder',name:'程式開發',state:'done'}]},rv('1','gpt','結論：需要修改'),rv('2','gemini','結論：同意')]}]};
+await apiJson('/api/chats/layout1',{method:'PUT',body:JSON.stringify(c)});store.chats=[c];store.current='layout1';renderChat();
+for(const id of ['router','coder','image','gemini']){
+  pickTarget(id);const b=box($('#gDetail')),s=box(node(id)),v=box($('#graphView'));
+  ok(id+' 詳細圖示在對話對象旁且沒有重疊',b.width===18&&b.right<=v.right&&Math.abs(b.top-s.top)<30&&b.left>s.left&&![...document.querySelectorAll('.gnode,.glead,.grev:not([hidden])')].map(box).some(o=>hit(b,o)),[b.left,b.top,s.left,s.top]);
+}
+pickTarget('router');settings.graphDetail=false;applySettings();
+ok('重新載入的對話顯示上次結論',node('coder').querySelector('.grev').title.includes('ChatGPT：上次：需要修改'),node('coder').querySelector('.grev').title);
+"""
+# 頂端工具列與輸入框下方的工具列：任何寬度都是一排
+TOPBAR = r"""
+await W(()=>GPT.mode&&MODELS.claude.length&&MODELS.gpt.length&&document.activeElement===inp);openPanel('');
+const mb=$('#modelBtn'),mm=$('#modelMenu'),rows=()=>[...mm.querySelectorAll('button')].map(b=>b.innerText.replace(/\s*\n\s*/g,'|').trim()),press=k=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true}));
+ok('預設模型',mb.textContent==='預設模型 ▾',mb.textContent);
+mb.click();ok('選單有版本與說明',!mm.hidden&&rows().length===4&&rows()[0].includes('建議值：Opus 9.1')&&rows()[1].includes('Opus 9.1')&&rows()[1].includes('opus')&&rows()[1].includes('適合複雜工作')&&rows()[2].includes('NEW-DESC')&&rows()[3].includes('更多版本（1）'),rows().join(' / '));
+const mr=mm.getBoundingClientRect();ok('選單在畫面內，往上彈出',mr.top>=0&&mr.left>=0&&mr.right<=innerWidth&&mr.bottom<=mb.getBoundingClientRect().top);
+press('ArrowDown');ok('方向鍵移動',document.activeElement.dataset.v==='opus');press('Escape');ok('Esc 關閉',mm.hidden&&document.activeElement===mb);
+mb.click();mm.querySelector('[data-v=opus]').click();ok('選了就套用，圖上也顯示版本',mm.hidden&&settings.model==='opus'&&mb.textContent==='Opus 9.1 ▾'&&node('f1')===null&&document.querySelector('.glead[aria-checked=true] small').textContent.includes('Opus 9.1'));
+mb.click();mm.querySelector('[data-act=more]').click();ok('可展開舊版本',!mm.hidden&&!!mm.querySelector('[data-v=claude-opus-8]'));
+mm.querySelector('[data-v=claude-opus-8]').click();MODELS.claude=[];applySettings();ok('清單查不到時保留目前的選擇',settings.model==='claude-opus-8'&&$('#model').value==='claude-opus-8'&&curModel()==='claude-opus-8');
+document.querySelector('.glead[data-lead=gpt]').click();mb.click();ok('GPT 也有名稱與說明',rows().some(x=>x.includes('GPT-6.1 Name')&&x.includes('能力最強'))&&rows()[0].includes('建議值：GPT-6.1 Name'),rows().join(' / '));
+document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));ok('點外面關閉',mm.hidden);
+GPT.models=[];applySettings();ok('訂閱模式用 Codex 的清單',[...$('#gptModels').children].map(o=>o.value).join()==='gpt:,gpt:gpt-6.1,gpt:gpt-x');settings.lead='';
+settings.mode='claude';settings.pm='bypassPermissions';settings.model='opus';applySettings();
+const m=$('#main'),t=$('#top');m.style.flex='none';
+$('#cwd').value='D:/workspace/some/really/long/project/path/that/keeps/going/claude_gui';
+for(const w of [1700,1340,1100,1000,800,640,380]){
+  m.style.width=w+'px';await new Promise(r=>setTimeout(r,50));
+  const mid=[...t.children].filter(e=>e.offsetWidth).map(e=>{const b=e.getBoundingClientRect();return (b.top+b.bottom)/2});
+  ok(w+' 只有一排',Math.max(...mid)-Math.min(...mid)<3&&t.offsetHeight<60,t.offsetHeight);
+  if(w>=640)ok(w+' 沒有超出',t.scrollWidth<=t.clientWidth,t.scrollWidth+' / '+t.clientWidth);
+  const kids=[...t.children].filter(e=>e.offsetWidth).map(e=>e.getBoundingClientRect());
+  ok(w+' 沒有重疊',kids.every((b,i)=>!i||b.left>=kids[i-1].right-1));
+  const bar=$('#bar'),bk=[...bar.children].filter(e=>e.offsetWidth).map(e=>e.getBoundingClientRect());
+  ok(w+' 模型選單在輸入框裡、模式按鈕右邊',bar.contains($('#modelBtn'))&&$('#modelBtn').offsetWidth>40&&$('#modelBtn').getBoundingClientRect().left>=$('#modeChip').getBoundingClientRect().right);
+  ok(w+' 輸入框工具列沒有超出或重疊',bar.scrollWidth<=bar.clientWidth&&bk.every((b,i)=>!i||b.left>=bk[i-1].right-1),bar.scrollWidth+' / '+bar.clientWidth);
+}
+"""
+# AI 討論：開關、審查結果的顯示
+DISCUSS = r"""
+await W(()=>GEM.configured&&!GPT.problem&&document.activeElement===inp);openPanel('mcp');
+const stt=()=>$('#discussStatus').textContent,tg=$('#discussToggle');
+const who=()=>[...document.querySelectorAll('#discussWho input')].map(x=>x.value+(x.checked?'+':'-')+(x.disabled?'!':'')).join(),pick=v=>document.querySelector(`#discussWho input[value=${v}]`).click();
+ok('預設全部參與',tg.checked&&who()==='gpt+,gemini+'&&stt()==='',who()+stt());
+let sent;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/chat')sent=JSON.parse(o.body);return of(u,o)};
+await go('PAIR 1');ok('送出時帶上開關',JSON.stringify(sent.discuss)==='["gpt","gemini"]');
+tg.click();ok('可以關閉',settings.discuss===false&&stt().startsWith('已關閉'));
+await go('OLD 2');ok('關閉後不討論',sent.discuss===false);tg.click();
+pick('gpt');ok('可以取消某個 AI',who()==='gpt-,gemini+'&&JSON.parse(localStorage.cg_settings).discussOff.join()==='gpt',who());
+await go('OLD 3');ok('只送出有勾選的 AI',JSON.stringify(sent.discuss)==='["gemini"]',JSON.stringify(sent.discuss));
+pick('gemini');ok('全部取消時說明',stt().startsWith('⚠ 沒有選擇')&&discussOn().length===0,stt());pick('gpt');pick('gemini');
+GPT.problem='尚未登入';applySettings();ok('還不能參與的 AI 停用並說明原因',who()==='gpt+!,gemini+'&&$('#discussWho').textContent.includes('尚未登入'),who());
+const c={id:'rv',mode:'graph',title:'t',messages:[{role:'user',text:'q'}]},am={role:'assistant',parts:[],live:true},st={deltaMsgs:new Set(),tools:{}};
+c.messages.push(am);store.chats=[c];store.current='rv';renderChat();
+handle({type:'route',agents:[{id:'cl',name:'Cl',task:'t'}],reason:'r',discuss:['ChatGPT','Gemini']},c,am,st);
+const ev=d=>handle({type:'claude',agent:'cl',data:d},c,am,st),ask=(id,ai)=>ev({type:'assistant',message:{id:'m'+id,content:[{type:'tool_use',id,name:'mcp__ai_discuss__ask_'+ai,input:{goal:'GOAL',proposal:'PLAN'}}]}});
+const res=(id,text,bad)=>ev({type:'user',message:{content:[{type:'tool_result',tool_use_id:id,is_error:bad,content:[{type:'text',text}]}]}});
+const cards=()=>[...document.querySelectorAll('#msgs details.review')],vd=()=>cards().map(x=>x.querySelector('.vd').textContent).join();
+ask('a','gpt');ask('b','gemini');renderChat();
+ok('分派列說明會討論',document.querySelector('#msgs .route').textContent.includes('ChatGPT、Gemini 討論'));
+ok('審查中',vd()==='審查中,審查中',vd());
+res('a','**結論：需要修改**\n\n- 問題<b>一</b>');res('b','額度用完',true);renderChat();
+ok('顯示結論',vd()==='需要修改,無法參與',vd());
+ok('意見用 Markdown 顯示且有跳脫',cards()[0].querySelector('li').textContent==='問題<b>一</b>'&&cards()[0].textContent.includes('PLAN'));
+ask('d','gemini');res('d','結論：同意');renderChat();ok('同意',vd().endsWith('同意'));
+am.live=false;ask('e','gpt');renderChat();ok('停止後不會一直顯示審查中',vd().endsWith('已停止'),vd());
+
+// 關係圖：會討論的 agent 下方列出審查者
+agentById('cl').discuss=true;agentById('cl').provider='claude';GPT.problem='';store.current=null;applySettings();layoutGraph();
+const rev=()=>node('cl').querySelector('.grev'),marks=()=>rev().hidden?'':[...rev().querySelectorAll('span')].map(x=>x.textContent+':'+x.className).join(),pos=top_(),gh=$('#graphView').offsetHeight;
+ok('圖上列出審查者',marks()==='○ChatGPT:,○Gemini:'&&document.querySelectorAll('.grev').length===1,marks());
+pick('gpt');ok('圖上只列勾選的 AI',marks()==='○Gemini:',marks());pick('gpt');
+tg.click();ok('關閉討論就隱藏，節點與高度不變',marks()===''&&top_()===pos&&$('#graphView').offsetHeight===gh);tg.click();
+GPT.problem='尚未登入';applySettings();ok('只列出能參與的 AI',marks()==='○Gemini:',marks());GPT.problem='';applySettings();
+const c2={id:'r2',mode:'graph',title:'t',messages:[]},play=(discuss,agents)=>{const m={role:'assistant',parts:[],live:true},s={deltaMsgs:new Set(),tools:{}};c2.messages=[m];
+  running={runId:'x',ctrl:new AbortController(),chatId:'r2'};renderChat();handle({type:'route',agents,discuss},c2,m,s);return d=>handle({type:'claude',agent:'cl',data:d},c2,m,s)};
+store.chats=[c2];store.current='r2';
+const edge=id=>document.querySelector(`.gedge[data-id="${id}"]`).getAttribute('class'),leadE=()=>document.querySelector('.gedge.lead.on').getAttribute('class'),leadN=x=>document.querySelector(`.glead[data-lead=${x}]`);
+let e2=play([],[{id:'cl',name:'Cl'},{id:'gem',name:'Gem'}]);ok('同時分派的那一輪不討論，不顯示',marks()==='',marks());
+e2=play(['ChatGPT','Gemini'],[{id:'cl',name:'Cl'}]);
+const use2=(id,ai)=>e2({type:'assistant',message:{id:'m'+id,content:[{type:'tool_use',id,name:'mcp__ai_discuss__ask_'+ai,input:{}}]}}),res2=(id,text)=>e2({type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:text}]}});
+use2('g','gpt');ok('圖上顯示審查中',marks()==='ChatGPT:run,○Gemini:',marks());
+ok('審查時虛線轉動',rev().classList.contains('review')&&getComputedStyle(rev().querySelector('rect')).animationName==='march'&&!edge('cl').includes('dispatch'),edge('cl'));
+res2('g','結論：需要修改');use2('h','gemini');res2('h','結論：同意');ok('圖上顯示結論',marks()==='✕ChatGPT:fix,✓Gemini:ok'&&!rev().textContent.includes('💬'),marks());
+ok('結果傳回主要 agent',node('cl').querySelector('.gstat').textContent==='依審查結果修正'&&leadN('claude').className.includes('back')&&edge('cl').includes('back')&&leadE().includes('back'),edge('cl')+'/'+leadE());
+e2({type:'assistant',message:{id:'mx',content:[{type:'text',text:'改好了'}]}});ok('傳回的動畫不會一閃而過',edge('cl').includes('back'));
+await new Promise(r=>setTimeout(r,2700));ok('之後繼續執行',edge('cl').includes('dispatch')&&!leadN('claude').className.includes('back')&&leadE().includes('done'),edge('cl')+'/'+leadE());
+use2('k','gpt');running=null;graphFromChat();ok('停止後圖上不會一直審查中',marks()==='■ChatGPT:,✓Gemini:ok'&&rev().title.includes('已停止'),marks());
+store.current=null;agentById('cl').follow=true;applySettings();
+leadN('gpt').click();ok('可以改用 GPT 當主要 agent',curModel()==='gpt:'&&leadN('gpt').getAttribute('aria-checked')==='true'&&!$('#gptModels').hidden&&$('#claudeModels').hidden&&node('cl').querySelector('.gmod').textContent.startsWith('GPT'));
+ok('GPT 主導時改成可選 Claude',who()==='claude+,gemini+'&&marks()==='○Claude:,○Gemini:',who()+marks());
+ok('節點位置不變',top_()===pos&&!isExt(agentById('cl')));
+settings.mode='claude';applySettings();ok('不影響 CLI 模式的模型',curModel()==='');settings.mode='graph';applySettings();
+await go('OLD 9');ok('送出 GPT 模型與討論對象',sent.model==='gpt:'&&JSON.stringify(sent.discuss)==='["claude","gemini"]'&&cur().agentSessions['cl@gpt']?.startsWith('codex:'),JSON.stringify([sent.model,sent.discuss,cur().agentSessions]));
+ok('底層路徑顯示在 ChatGPT',tabs().map(b=>b.dataset.tab).join()==='ChatGPT');
+const pmv=()=>$('#pmLabel').textContent+':'+$('#pm').value+':'+[...$('#pm').options].filter(o=>!o.hidden).length,setPm=v=>{$('#pm').value=v;$('#pm').onchange()};
+settings.pm='bypassPermissions';applySettings();ok('GPT 的權限分開，預設唯讀',pmv()==='GPT 權限:default:3'&&$('#pm').selectedOptions[0].textContent==='唯讀',pmv());
+setPm('acceptEdits');await go('OLD 10');ok('送出各自的權限',sent.permission_mode==='acceptEdits'&&JSON.stringify(sent.permissions)==='{"claude":"bypassPermissions","gpt":"acceptEdits"}',JSON.stringify(sent.permissions));
+leadN('claude').click();ok('切回 Claude 時權限跟著換',pmv()==='Claude 權限:bypassPermissions:4',pmv());
+settings.mode='claude';settings.model='gpt:';applySettings();ok('CLI 模式也分開',pmv()==='GPT 權限:acceptEdits:3',pmv());
+settings.model='';settings.mode='graph';settings.pm='default';leadN('gpt').click();
+leadN('claude').click();ok('切回 Claude',curModel()===''&&who()==='gpt+,gemini+',who());
+GPT.problem='尚未登入';applySettings();leadN('gpt').click();ok('GPT 還不能用時帶去設定',!leadGpt()&&settings.mcpOpen);GPT.problem='';applySettings();
+ok('標籤沒有比節點寬太多',rev().offsetWidth<=172,rev().offsetWidth);
+ok('面板沒有橫向溢出',$('#discussCard').scrollWidth<=$('#discussCard').clientWidth+1);
 """
 
 
@@ -243,13 +373,27 @@ class UiTest(unittest.TestCase):
         os.remove(openai_codex.KEY_FILE)
         self.check(run_page(GPT_PAGE))
 
+    def test_topbar_is_one_row(self):
+        self.check(run_page(TOPBAR))
+
+    def test_discuss(self):
+        with open(providers.KEY_FILE, "w") as f:
+            f.write(base.GOOD)
+        self.check(run_page(DISCUSS))
+
     def test_external_agents(self):
+        self.external(1300)
+
+    def test_external_agents_narrow(self):   # 固定區會排成兩排
+        self.external(900)
+
+    def external(self, width):
         old, server.AGENTS_FILE = server.AGENTS_FILE, os.path.join(server.BASE, "agents.json")
         try:
             with open(providers.KEY_FILE, "w") as f:
                 f.write(base.GOOD)
-            for width in (1300, 900):   # 900：固定區會排成兩排
-                self.check(run_page(EXTERNAL, width=width))
+            self.check(run_page(EXTERNAL, width=width))
+            self.check(run_page(REVIEW_LAYOUT, width=width, shot=os.environ.get("UI_SHOT") and "%s_%d.png" % (os.environ["UI_SHOT"], width)))
         finally:
             server.AGENTS_FILE = old
 

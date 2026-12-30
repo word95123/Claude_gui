@@ -32,6 +32,9 @@ SANDBOX = {"acceptEdits": "workspace-write", "bypassPermissions": "danger-full-a
 # 放在 prompt (stdin) 而不是命令列參數，避免引號與 & 的跳脫問題
 UTF8_HINT = ("[系統說明：這台是中文 Windows，PowerShell 的輸出可能是亂碼。讀取文字檔或列出檔案時請用 "
              'cmd /c "chcp 65001>nul & type 檔案路徑" 或 cmd /c "chcp 65001>nul & dir"。不需要向使用者提起這段說明]\n\n')
+# Codex 預設不把環境變數傳給 MCP server；AI 討論的審查者 (Gemini、Claude) 需要這些
+MCP_ENV = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+           "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 STATUS_TTL, MODELS_TTL, LOGIN_TIMEOUT = 60, 600, 600
 LOCK = threading.Lock()
@@ -219,9 +222,73 @@ def status(force=False):
     return out
 
 
+def ask_json(cmd, messages, match, env=None, timeout=15):
+    """啟動一個用 JSON 行溝通的程式，送出 messages，回傳第一個符合 match 的回應；失敗或逾時回傳 None"""
+    try:
+        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                creationflags=NO_WINDOW, start_new_session=os.name != "nt")
+    except OSError:
+        return None
+
+    def kill():
+        if os.name == "nt":             # .cmd / .bat 底下的行程要一起結束
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        else:
+            proc.kill()
+    timer = threading.Timer(timeout, kill)
+    timer.start()
+    try:
+        for m in messages:
+            proc.stdin.write(json.dumps(m).encode("utf-8") + b"\n")
+        proc.stdin.flush()
+        for line in iter(proc.stdout.readline, b""):
+            try:
+                d = json.loads(line.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(d, dict) and match(d):
+                return d
+    except OSError:
+        pass
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            kill()
+        for f in (proc.stdin, proc.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
+        proc.wait()
+    return None
+
+
+def catalog():
+    """Codex 提供的模型清單 (名稱與說明)，不會呼叫模型：[{value, name, description, default}]"""
+    if problem():
+        return []
+    env = _clean_env()
+    if mode() == "api":
+        env["CODEX_API_KEY"] = key_info()[0]
+    res = ask_json([find_codex(), "app-server"], [
+        {"id": 0, "method": "initialize", "params": {"clientInfo": {"name": "claude_gui", "version": "1"}}},
+        {"method": "initialized"}, {"id": 1, "method": "model/list", "params": {}}], lambda d: d.get("id") == 1, env)
+    items = ((res or {}).get("result") or {}).get("data")
+    return [{"value": m["id"], "name": str(m.get("displayName") or m["id"]), "description": str(m.get("description") or ""),
+             "default": bool(m.get("isDefault"))}
+            for m in (items if isinstance(items, list) else [])
+            if isinstance(m, dict) and MODEL_NAME.match(str(m.get("id") or "")) and not m.get("hidden")]
+
+
 # ---------- 執行 ----------
-def command(cwd, permission, model="", session="", images=()):
-    """回傳 (指令, 環境變數)。prompt 由 stdin 送入"""
+def _toml(s):
+    return "'%s'" % s if "'" not in s else json.dumps(s, ensure_ascii=False)
+
+
+def command(cwd, permission, model="", session="", images=(), mcp=None, isolated=False):
+    """回傳 (指令, 環境變數)。prompt 由 stdin 送入。mcp：{名稱: [執行檔, 參數...]}。
+    isolated：不載入使用者自己的設定 (其他 MCP、hooks、規則)，也不留下對話紀錄；登入不受影響"""
     why = problem()
     if why:
         raise CodexError("ChatGPT 還不能使用：%s。請到右上角 MCP 的 🤖 ChatGPT 設定" % why)
@@ -236,6 +303,13 @@ def command(cwd, permission, model="", session="", images=()):
         cmd += ["-c", "windows.sandbox='unelevated'"]
     if os.environ.get("OPENAI_BASE_URL"):
         cmd += ["-c", "openai_base_url='%s'" % API]
+    if isolated:
+        cmd += ["--ignore-user-config", "--ignore-rules", "--ephemeral"]
+    for name, run in (mcp or {}).items():
+        key = "mcp_servers.%s." % name
+        for k, v in (("command", _toml(run[0])), ("args", "[%s]" % ",".join(map(_toml, run[1:]))),
+                     ("env_vars", "[%s]" % ",".join(map(_toml, MCP_ENV))), ("tool_timeout_sec", "420")):
+            cmd += ["-c", key + k + "=" + v]
     if model:
         cmd += ["-m", model]
     if isinstance(session, str) and re.fullmatch(re.escape(SESSION) + r"[0-9a-fA-F\-]{8,64}", session):
@@ -307,11 +381,15 @@ class Translator:
             if tool and end:
                 err = it.get("error")
                 text = it.get("aggregated_output") or (err.get("message") if isinstance(err, dict) else err) or ""
-                if not text and it.get("result") is not None:
-                    text = json.dumps(it["result"], ensure_ascii=False)
+                res, bad = it.get("result"), False
+                if isinstance(res, dict) and isinstance(res.get("content"), list):   # MCP 工具：只取文字
+                    text = text or "\n".join(str(c.get("text") or "") for c in res["content"] if isinstance(c, dict))
+                    bad = bool(res.get("isError") or res.get("is_error"))
+                elif not text and res is not None:
+                    text = json.dumps(res, ensure_ascii=False)
                 out.append(wrap({"type": "user", "message": {"content": [
                     {"type": "tool_result", "tool_use_id": iid, "content": str(text),
-                     "is_error": it.get("status") in ("failed", "declined") or bool(it.get("exit_code"))}]}}))
+                     "is_error": it.get("status") in ("failed", "declined") or bool(it.get("exit_code")) or bad}]}}))
             return out
         return []
 

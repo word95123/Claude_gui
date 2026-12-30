@@ -15,14 +15,15 @@
 
 - **左側**：對話列表，可新增、切換對話
 - **中間**：上方是 Agent 關係圖，顯示訊息分派給哪個 agent；下方是對話內容與輸入框
-- **右側**：工具面板，包含圖形模式開關、Claude 用量、Plugin 搜尋與安裝；旁邊的 MCP 圖示是 ChatGPT 與 Gemini 設定
+- **右側**：工具面板，包含圖形模式開關、Claude 用量、Plugin 搜尋與安裝；旁邊的 MCP 圖示是 AI 討論開關、ChatGPT 與 Gemini 設定
 
 ## 功能
 
-- **Claude 模式**：透過 `claude -p` 對話，即時顯示文字、工具呼叫（可展開看輸入與結果）、花費與耗時
-- **斜線指令**：Claude 模式可直接輸入 `/context`、`/cost`、`/model`、skills 等（交給 `claude -p`，不花費額度）；`/plugin`、`/mcp list`、`/doctor` 這類互動式指令會改用對應的 CLI 子指令執行（例如 `/plugin install frontend-design@claude-plugins-official` → `claude plugin install …`）。輸入 `/help` 看完整用法
+- **CLI 模式**：上方的「CLI」選單可切換 Claude（`claude -p`）或 GPT（`codex exec`），輸入框下方的模型選單跟著換，點開可看各模型的版本與用途（資料來自兩家的 CLI，跟 `/model` 相同）；切換後會開新對話。Gemini CLI 還沒接，選單上保留位置作為擴充範例
+- **執行過程**：即時顯示文字、工具呼叫（可展開看輸入與結果）、花費與耗時
+- **斜線指令**：輸入 `/help` 看目前的 CLI 支援哪些。GPT 有 `/status`、`/mcp`、`/plugin`、`/features`、`/doctor` 等，會執行對應的 `codex` 子指令；Claude 可直接輸入 `/context`、`/cost`、`/model`、skills 等（交給 `claude -p`，不花費額度）；`/plugin`、`/mcp list`、`/doctor` 這類互動式指令會改用對應的 CLI 子指令執行（例如 `/plugin install frontend-design@claude-plugins-official` → `claude plugin install …`）。輸入 `/help` 看完整用法
 - **多輪對話**：用 `--resume <session_id>` 接續同一個 Claude session
-- **圖形模式（多 agent）**：由「主要 agent」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
+- **圖形模式（多 agent）**：最上面選 Claude（預設）或 ChatGPT 當主要 agent，由「中繼」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令
 - **圖片與檔案**：貼上、拖曳或點 📎 上傳（單檔上限 20MB）。圖片會顯示預覽；其他檔案（文件、程式碼、CSV、PDF…）以檔案卡片顯示，Claude 會依檔案類型讀取。Word 檔（`.docx`；`.doc`、`.rtf`、`.odt` 需要本機裝有 Microsoft Word）上傳時會自動轉出一份 `.txt`，讓 Claude 不需額外權限就能讀取內容。Shell 模式下附件路徑在 `$FILES`，圖片另外在 `$IMAGES`
 - **可調整**：權限模式、模型
@@ -84,7 +85,9 @@ powershell -ExecutionPolicy Bypass -File pack.ps1                        # 打�
 
 ## 權限模式
 
-`claude -p` 是非互動模式，無法跳出「是否允許」的確認，所以需要確認的工具會被直接拒絕。請在網頁上方的「權限」選單調整：
+`claude -p` 是非互動模式，無法跳出「是否允許」的確認，所以需要確認的工具會被直接拒絕。請在網頁上方的「權限」選單調整。
+
+Claude 與 GPT 的權限分開記，選單會隨目前執行的 AI 切換；GPT 預設唯讀，它的三個選項見「ChatGPT」一節。以下是 Claude 的選項：
 
 | 模式 | 效果 |
 |---|---|
@@ -109,12 +112,13 @@ powershell -ExecutionPolicy Bypass -File pack.ps1                        # 打�
 
 在模式選單選「圖形模式」，或打開右側 🧰 工具面板的開關：
 
-1. 訊息先交給「主要 agent」，由它選出適合的 agent 並寫交辦說明。預設只選一個；要求多個 agent 一起回答或比較時，會同時分派給多個（最多 4 個）
+1. 訊息先交給「中繼」（固定用 Claude），由它選出適合的 agent 並寫交辦說明。預設只選一個；要求多個 agent 一起回答或比較時，會同時分派給多個（最多 4 個）
 2. 選中的 agent 同時執行任務，回覆分開顯示，一個失敗不影響其他；關係圖會顯示思考中、使用工具、回覆中、完成、失敗等狀態
 3. 關係圖下方會畫出每個參與 agent 的**底層路徑**：它開的 subagent（可多層）、使用的工具與外部模型（Gemini / OpenAI / Codex），以及各自的執行中、完成、失敗狀態
    路徑依模型分頁（Claude / Gemini / ChatGPT），這一輪有用到的才出現
-4. Gemini 與 ChatGPT 平常收在「＋外部」，點開可選擇並直接對話；目前對話用過就會保留分支，開新對話時收回
-5. 點關係圖上的 agent 可以直接對它說話，不經過分派；點主要 agent 恢復自動分派
+4. Gemini 與 ChatGPT agent 平常不顯示；在訊息裡點名（例如「請 Gemini 回答…」）就會分派過去，並在這個對話顯示分支，可點它繼續對話；開新對話時收回
+5. 點關係圖上的 agent 可以直接對它說話，不經過分派；點中繼恢復自動分派
+6. 點最上面的 Claude / ChatGPT 切換主要 agent：沒有指定 `provider`、也沒有 `allowed_tools` 的 agent 會跟著換（圖片處理固定用 Claude）。兩邊的記憶分開，中途切換時看不到對方的內容。權限也分開。自動分派給另一家執行的 agent（例如 GPT 主導時的圖片處理）時，用兩邊較嚴格的權限
 
 每個 agent 在同一則對話裡各自保有記憶，彼此看不到對方的內容。自動分派時每則訊息會多一次 `claude` 呼叫。
 
@@ -122,47 +126,66 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 
 | 欄位 | 說明 |
 |---|---|
-| `router.model` | 主要 agent 使用的模型 |
+| `router.model` | 中繼使用的 Claude 模型 |
 | `router.fallback` | 判斷失敗時改用的 agent `id` |
 | `agents[].id` | 英數字、`_`、`-`，最多 32 字元 |
 | `agents[].name` / `icon` | 顯示名稱與圖示 |
-| `agents[].description` | 給主要 agent 判斷用的說明 |
+| `agents[].description` | 給中繼判斷用的說明 |
 | `agents[].instructions` | 給該 agent 的角色說明 |
 | `agents[].provider` | 選填，`gemini` 表示由 Gemini 直接執行（純聊天，沒有工具）；`openai` 表示由 ChatGPT 透過 Codex CLI 執行；不填就是 Claude |
+| `agents[].discuss` | 選填，`true` 表示動手前先請其他 AI 審查方案（對有指定 `provider` 為 `gemini`、`openai` 的 agent 無效），見下方「AI 討論」 |
 | `agents[].model` | 選填，該 agent 專用的模型 |
 | `agents[].allowed_tools` | 選填，不需確認就能用的工具，例如只放行 `python {BASE}/tools/gemini.py` |
 
 `instructions` 和 `allowed_tools` 裡的 `{BASE}` 會被換成專案目錄。
 
+### AI 討論
+
+主要 agent 主導，動手前先透過 MCP 請其他 AI 審查方案。Claude 主導時可選 ChatGPT、Gemini；GPT 主導時可選 Claude、Gemini：
+
+```
+中繼選出 agent → 提出方案（先不改檔）
+      → 請其他 AI 審查（每個 AI 只有一次）→ 結果傳回，由主要 agent 決定怎麼修改
+      → 動手並測試 → 回覆附上「討論結果」
+```
+
+- **開關**：右上角 MCP 圖示的「💬 AI 討論」，預設開啟。下面可勾選要參與的 AI（預設全部），勾選會記住；尚未設定的無法勾選。沒有 AI 可參與時由主要 agent 自己完成
+- **範圍**：圖形模式中 `discuss` 為 `true` 的 agent（預設是程式開發、文件撰寫、資料分析）。簡單問答與例行操作（如 commit）不會討論；同時分派給多個 agent 時也不討論
+- **底層路徑**：「對話對象」旁的 ⓘ 小圖示，點開可看用了哪些工具與 subagent；平常收起，執行中變黃、有失敗變紅
+- **關係圖**：開啟時，會討論的 agent 下方列出審查者：○ 尚未詢問、名稱發亮且虛線轉動為審查中、✓ 同意、✕ 需要修改或不建議、⚠ 無法參與、■ 已停止；結果會沿線傳回主要 agent。滑鼠移上去有文字說明。平常顯示上次的結論
+- **權限**：審查者只提供意見，固定唯讀，不受「權限」選單影響，也不載入你另外裝的 MCP 與 hooks。ChatGPT 用唯讀沙箱，可以自己讀對話目錄的檔案；Claude 只有讀檔工具；Gemini 只看得到傳過去的內容
+- **費用與隱私**：每次討論會多花 Claude、OpenAI、Google 的用量，時間也較長；方案與相關程式碼會送到 OpenAI 和 Google。常見格式的金鑰會先遮蔽，但不保證完全擋下，機密專案請關閉
+- **做法**：`tools/ai_mcp.py` 是本機的 MCP server，每次執行自動掛給 Claude 或 Codex。你在 Claude Code 自己裝的 MCP（GitHub、資料庫…）照常可用
+
 ## Gemini 聊天
 
-上方「模型」選單可以改用 Gemini 聊天（純聊天，不能改檔或執行指令；可附圖片與文字類檔案）。
+Gemini 用在「AI 討論」和圖形模式的「✨ Gemini」agent（純聊天，不能改檔或執行指令；可附圖片與文字類檔案）。CLI 模式目前只接 Claude 和 GPT，以前的 Gemini 對話仍可打開續聊。
 
 1. 到 [Google AI Studio](https://aistudio.google.com/apikey) 取得 API key
 2. 點右上角的 MCP 圖示，在「🔑 Gemini」貼上 key，驗證成功後會存到 `gemini_key.txt`（明文，已加入 `.gitignore`），圖片處理 agent 也會共用。Docker 請改用環境變數 `GEMINI_API_KEY`
-3. 在「模型」選單選擇 Gemini 模型。選單只列 Flash 系列；免費額度以 AI Studio 顯示為準
+3. 要直接問 Gemini：在圖形模式的訊息裡點名 Gemini。使用的模型在 `agents.json` 設定；免費額度以 AI Studio 顯示為準
 
-Claude 與 Gemini 之間切換會開新對話。訊息、附件與同一對話的先前內容會送到 Google，請勿傳送機密資料。
+訊息、附件與同一對話的先前內容會送到 Google，請勿傳送機密資料。
 
 完整步驟與常見問題見 [docs/gemini-setup.md](docs/gemini-setup.md)。
 
-測試：`python tests/test_gemini.py`、`python tests/test_graph.py`、`python tests/test_codex.py`、`python tests/test_ui.py`（使用模擬伺服器，不需要 key）。測試目標見 [docs/test-goals.md](docs/test-goals.md)。
+測試：`python tests/test_gemini.py`、`python tests/test_graph.py`、`python tests/test_codex.py`、`python tests/test_discuss.py`、`python tests/test_ui.py`（使用模擬伺服器，不需要 key）。測試目標見 [docs/test-goals.md](docs/test-goals.md)。
 
 ## ChatGPT（API 或訂閱）
 
-「模型」選單的 ChatGPT 群組，以及圖形模式的「🤖 ChatGPT」agent，都透過官方 [Codex CLI](https://developers.openai.com/codex/cli) 在對話目錄執行，可以讀檔、改檔。
+CLI 模式的「GPT (Codex)」，以及圖形模式的「🤖 ChatGPT」agent，都透過官方 [Codex CLI](https://developers.openai.com/codex/cli) 在對話目錄執行，可以讀檔、改檔。
 
 1. 安裝 Codex CLI：`winget install OpenAI.Codex`，然後重新啟動伺服器
 2. 點右上角的 MCP 圖示，在「🤖 ChatGPT」選擇授權方式：
    - **API key**：按用量計費，存到 `openai_key.txt`（明文，已加入 `.gitignore`）；也可以用環境變數 `OPENAI_API_KEY`
    - **ChatGPT 訂閱**：按「登入 ChatGPT」，在瀏覽器完成官方登入
-3. 在「模型」選單選擇 GPT
+3. 模式選「CLI 模式」，「CLI」選單選「GPT (Codex)」，再選模型
 
 | 網頁上的權限 | Codex 沙箱 |
 |---|---|
-| `default`、`plan` | `read-only`：只能讀 |
-| `acceptEdits` | `workspace-write`：可改對話目錄（與系統暫存目錄）的檔案 |
-| `bypassPermissions` | `danger-full-access`：沒有限制 |
+| 唯讀（預設） | `read-only`：只能讀 |
+| 可改檔 | `workspace-write`：可改對話目錄（與系統暫存目錄）的檔案 |
+| 全部允許 | `danger-full-access`：沒有限制 |
 
 - 本程式不讀取也不保存 ChatGPT 的登入憑證；要登出請執行 `codex logout`
 - 兩種方式不會自動切換。訂閱額度用完只會提示，不會改用 API 計費
@@ -206,7 +229,7 @@ Claude 與 Gemini 之間切換會開新對話。訊息、附件與同一對話�
    ▼                                │
 server.py  (ThreadingHTTPServer)
    │  subprocess
-   ├─ claude -p --output-format stream-json ...   (Claude 模式；圖形模式會先多跑一次主要 agent)
+   ├─ claude -p --output-format stream-json ...   (CLI 模式選 Claude；圖形模式會先多跑一次主要 agent)
    ├─ codex exec --json ...                       (ChatGPT)
    └─ powershell -Command ... / bash -lc ...       (Shell 模式)
 ```
@@ -240,6 +263,7 @@ providers.py        Gemini 聊天（API key、模型清單、串流）
 tests/              自動測試
 static/index.html   前端介面
 agents.json         圖形模式的 agent 定義
+tools/ai_mcp.py     AI 討論的 MCP server（請 ChatGPT、Gemini 審查方案）
 tools/gemini.py     呼叫 Gemini（問答、看圖、生圖）
 tools/openai_chat.py  呼叫 OpenAI（問答、看圖、生圖）
 start.bat           Windows 啟動腳本
