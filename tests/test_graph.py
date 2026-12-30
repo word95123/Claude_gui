@@ -16,6 +16,13 @@ FAKE = os.path.join(TMP.name, "fake_claude.py")
 with open(FAKE, "w", encoding="utf-8") as f:
     f.write(r'''
 import json, sys, time
+if "--input-format" in sys.argv:      # 只查模型清單
+    json.loads(sys.stdin.readline())
+    m = lambda v, n, d, **k: dict(k, value=v, displayName=n, description=d)
+    print(json.dumps({"type": "control_response", "response": {"subtype": "success", "response": {"models": [
+        m("default", "Default", "Opus 9.1 \u00b7 Best"), m("opus", "Opus 9.1", "For complex work and everyday tasks"), m("sonnet", "Sonnet 9", "NEW-DESC"),
+        m("bad model", "B", ""), m("claude-opus-8", "Opus 8", "Old", overflow=True)]}}}), flush=True)
+    sys.exit()
 text = sys.stdin.buffer.read().decode("utf-8")
 def out(o): print(json.dumps(o), flush=True)
 if "路由器" in text:
@@ -33,11 +40,11 @@ else:
 if os.name == "nt":
     server.CLAUDE = os.path.join(TMP.name, "claude.bat")
     with open(server.CLAUDE, "w") as f:
-        f.write('@"%s" "%s"\n' % (sys.executable, FAKE))
+        f.write('@"%s" "%s" %%*\n' % (sys.executable, FAKE))
 else:
     server.CLAUDE = os.path.join(TMP.name, "claude")
     with open(server.CLAUDE, "w") as f:
-        f.write('#!/bin/sh\nexec "%s" "%s"\n' % (sys.executable, FAKE))
+        f.write('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, FAKE))
     os.chmod(server.CLAUDE, 0o755)
 
 server.AGENTS_FILE = os.path.join(TMP.name, "agents.json")
@@ -105,6 +112,22 @@ class GraphTest(unittest.TestCase):
         agents = json.loads(call("/api/agents")[1])["agents"]
         self.assertEqual([bool(a.get("unavailable")) for a in agents], [True, True, True, False])
         self.assertEqual([a["id"] for a in route(graph("PAIR"))["agents"]], ["cl"])
+
+    def test_models(self):
+        server.MODELS_CACHE.clear()
+        models = lambda ai: json.loads(call("/api/models?ai=" + ai)[1])["models"]
+        got = models("claude")
+        self.assertEqual([(m["value"], m["name"], m["more"]) for m in got],
+                         [("", "Default", False), ("opus", "Opus 9.1", False), ("sonnet", "Sonnet 9", False), ("claude-opus-8", "Opus 8", True)])
+        old, server.CLAUDE = server.CLAUDE, os.path.join(TMP.name, "nope")
+        try:
+            self.assertEqual(models("claude"), got)      # 快取
+            server.MODELS_CACHE.clear()
+            self.assertEqual(models("claude"), [])       # 查不到就是空的，網頁會用固定清單
+        finally:
+            server.CLAUDE = old
+            server.MODELS_CACHE.clear()
+        self.assertEqual(call("/api/models?ai=x")[0], 400)
 
     def test_stop_all(self):
         out = []

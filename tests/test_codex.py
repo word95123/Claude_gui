@@ -48,6 +48,24 @@ class CodexTest(unittest.TestCase):
         put(os.path.join("codex_home", "login"), text.encode())
         openai_codex._status["at"] = 0
 
+    def test_slash_commands(self):
+        for text, want in (("/mcp", "mcp list"), ("/mcp get x", "mcp get x"), ("/plugin", "plugin marketplace list"),
+                           ("/marketplace add a/b", "plugin marketplace add a/b"), ("/DOCTOR", "doctor")):
+            ev = gpt(text)
+            out = "".join(e["text"] for e in ev if e["type"] == "output")
+            self.assertIn("$ codex %s\n" % want, out)
+            self.assertIn("CODEX " + want, out)
+            self.assertEqual(ev[-1], {"type": "exit", "code": 0})
+        self.login()
+        self.assertIn("Logged in using ChatGPT", "".join(e.get("text", "") for e in gpt("/status")))
+        self.assertIn("GPT CLI", gpt("/help")[1]["text"])
+        code, res = chat(model="gpt:", message="/compact")
+        self.assertEqual(code, 400)
+        self.assertIn("/compact", res["error"])
+        self.assertEqual(calls(), [])                # 都沒有呼叫模型
+        gpt("/usr/bin 是什麼？")                      # 路徑不是指令
+        self.assertEqual(len(calls()), 1)
+
     def test_key(self):
         os.remove(openai_codex.KEY_FILE)
         self.assertEqual(status()["problem"], "尚未設定 key")
@@ -181,6 +199,15 @@ class CodexTest(unittest.TestCase):
             self.assertEqual(json.loads(call("/api/agents")[1])["agents"][0]["unavailable"], "尚未設定 key")
         finally:
             server.AGENTS_FILE = old
+
+    def test_catalog(self):
+        with open(openai_codex.KEY_FILE, "w") as f:
+            f.write(GOOD)
+        openai_codex.set_mode("api")
+        self.assertEqual([(m["value"], m["name"], m["default"]) for m in openai_codex.catalog()],
+                         [("gpt-6.1", "GPT-6.1 Name", True), ("gpt-x", "GPT X", False)])
+        os.remove(openai_codex.KEY_FILE)
+        self.assertEqual(openai_codex.catalog(), [])
 
 
 if __name__ == "__main__":

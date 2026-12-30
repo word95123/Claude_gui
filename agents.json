@@ -1,12 +1,13 @@
 {
   "router": {
-    "name": "主要 agent",
+    "name": "中繼",
     "model": "haiku",
     "fallback": "general"
   },
   "agents": [
     {
       "id": "coder",
+      "discuss": true,
       "name": "程式開發",
       "icon": "💻",
       "description": "撰寫、修改、除錯程式碼，解釋程式，執行指令與測試",
@@ -14,6 +15,7 @@
     },
     {
       "id": "writer",
+      "discuss": true,
       "name": "文件撰寫",
       "icon": "📝",
       "description": "撰寫或潤飾文件、README、信件、報告、翻譯、摘要",
@@ -21,6 +23,7 @@
     },
     {
       "id": "analyst",
+      "discuss": true,
       "name": "資料分析",
       "icon": "📊",
       "description": "分析 log、CSV、數據、圖片內容，找出問題原因或趨勢",

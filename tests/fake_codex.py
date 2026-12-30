@@ -26,6 +26,21 @@ if args == ["login"]:
         time.sleep(0.05)
     sys.exit(1)
 
+if args == ["app-server"]:
+    for line in sys.stdin:
+        d = json.loads(line)
+        if d.get("method") == "model/list":
+            out({"id": d["id"], "result": {"data": [
+                {"id": "gpt-6.1", "displayName": "GPT-6.1 Name", "description": "Our most capable and intuitive model.", "isDefault": True},
+                {"id": "gpt-hide", "displayName": "H", "hidden": True}, {"id": "bad id"}, {"id": "gpt-x", "displayName": "GPT X", "description": "NEW"}]}})
+        elif "id" in d:
+            out({"id": d["id"], "result": {}})
+    sys.exit(0)
+
+if args and args[0] in ("mcp", "plugin", "features", "doctor"):
+    print("CODEX " + " ".join(args))
+    sys.exit(0)
+
 prompt = sys.stdin.buffer.read().decode("utf-8")
 with open(os.path.join(home, "calls"), "a", encoding="utf-8") as f:
     f.write(json.dumps({"args": args, "prompt": prompt, "cwd": os.getcwd(), "key": os.environ.get("CODEX_API_KEY"),
