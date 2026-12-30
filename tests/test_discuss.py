@@ -57,7 +57,7 @@ os.chmod(CLAUDE, 0o755)
 AGENTS = os.path.join(TMP.name, "agents_discuss.json")
 with open(AGENTS, "w", encoding="utf-8") as f:
     json.dump({"router": {"fallback": "cl"}, "agents": [
-        {"id": "cl", "name": "Cl", "discuss": True, "instructions": "ROLE"}, {"id": "cl2", "discuss": True},
+        {"id": "cl", "name": "Cl", "discuss": True, "instructions": "ROLE"}, {"id": "cl2", "discuss": True, "discuss_rounds": 3},
         {"id": "plain"}, {"id": "gem", "provider": "gemini", "discuss": True}, {"id": "gpt", "provider": "openai"}]}, f)
 ASK = {"goal": "目標G", "proposal": "方案P", "context": "背景C"}
 
@@ -210,7 +210,7 @@ class DiscussTest(unittest.TestCase):
         r = self.reviewers(gpt="gpt-6.1")
         self.assertEqual(r.ask("gpt", ASK), ("GPT-REPLY", False))
         text, bad = r.ask("gpt", ASK)      # 不同意也不能再送審
-        self.assertTrue(bad and "只審查一次" in text)
+        self.assertTrue(bad and "到達上限" in text)
         a, = calls()
         self.assertEqual(a["args"][a["args"].index("-s") + 1], "read-only")
         self.assertEqual(a["args"][a["args"].index("-m") + 1], "gpt-6.1")
@@ -218,6 +218,49 @@ class DiscussTest(unittest.TestCase):
             self.assertIn(t, a["prompt"])
         self.assertNotIn("resume", a["args"])
         self.assertIn("--ignore-user-config", a["args"])      # 不載入使用者另外裝的 MCP
+
+    def test_rounds(self):
+        r = ai_mcp.Reviewers(TMP.name, ["gpt", "gemini"], {}, 3)
+        got, replies = [], ["結論：需要修改\nFIX-1", "**結論：不建議**\nFIX-2", "結論：同意"]
+        r.gpt = lambda text: got.append(text) or replies[len(got) - 1]
+        ask = lambda p, ai="gpt": r.ask(ai, dict(ASK, proposal=p))
+        self.assertEqual(ask("A"), ("結論：需要修改\nFIX-1\n\n(第 1 次審查，最多 3 次)", False))
+        text, bad = ask("A")                                     # 沒有修改就不送，也不計次
+        self.assertTrue(bad and text.startswith(ai_mcp.REFUSED) and "跟上次一樣" in text, text)
+        self.assertFalse(ask("B")[1])
+        self.assertIn("第 3 次", ask("C")[0])
+        self.assertEqual(len(got), 3)
+        self.assertNotIn("再次送審", got[0])
+        self.assertTrue("第 2 次" in got[1] and "FIX-1" in got[1] and "FIX-2" in got[2] and "FIX-1" not in got[2])
+        self.assertIn("已經同意", ask("D")[0])
+        r = ai_mcp.Reviewers(TMP.name, ["gpt", "gemini"], {}, 2)
+        r.gpt = lambda text: "結論：需要修改"
+        r.gemini = lambda text: (_ for _ in ()).throw(OSError("壞了"))
+        self.assertEqual([ask(p)[1] for p in "ABC"], [False, False, True])
+        self.assertIn("到達上限", ask("D")[0])
+        self.assertIn("壞了", ask("A", "gemini")[0])             # 失敗不重試，原因也要說對
+        self.assertIn("未送審：Gemini 這次無法參與", ask("B", "gemini")[0])
+        r = ai_mcp.Reviewers(TMP.name, ["gpt"], {}, 3)           # 同時問同一個 AI
+        r.gpt = lambda text: got.append(ask("Z")) or "結論：同意"
+        self.assertFalse(ask("Y")[1])
+        self.assertIn("還在審查中", got[-1][0])
+
+    def test_rounds_setting(self):
+        for value, want in ((3, 3), (0, 1), (99, 5), (True, 1), ("3", 1), (None, 1)):
+            path = os.path.join(TMP.name, "agents_rounds.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"agents": [{"id": "cl", "discuss": True, "discuss_rounds": value}]}, f)
+            server.AGENTS_FILE = path
+            self.assertEqual(server.load_agents()["agents"][0]["discuss_rounds"], want, value)
+        server.AGENTS_FILE = AGENTS
+        for agent, n, words in (("cl", "1", "只審查一次"), ("cl2", "3", "最多審查 3 次")):
+            graph.graph("hi", discuss=True, target_agent=agent)
+            args = seen()["cfg"]["args"]
+            self.assertEqual(args[args.index("--rounds") + 1], n)
+            self.assertIn(words, seen()["prompt"])
+        graph.graph("hi", discuss=True, target_agent="cl2", model="gpt:")
+        self.assertIn("最多審查 3 次", calls()[-1]["prompt"])
+        self.assertIn("--rounds", " ".join(calls()[-1]["args"]))
 
     def test_gemini_is_asked_once(self):
         r = self.reviewers()

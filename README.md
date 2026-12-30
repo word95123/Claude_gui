@@ -116,11 +116,13 @@ Claude 與 GPT 的權限分開記，選單會隨目前執行的 AI 切換；GPT 
 2. 選中的 agent 同時執行任務，回覆分開顯示，一個失敗不影響其他；關係圖會顯示思考中、使用工具、回覆中、完成、失敗等狀態
 3. 關係圖下方會畫出每個參與 agent 的**底層路徑**：它開的 subagent（可多層）、使用的工具與外部模型（Gemini / OpenAI / Codex），以及各自的執行中、完成、失敗狀態
    路徑依模型分頁（Claude / Gemini / ChatGPT），這一輪有用到的才出現
-4. Gemini 與 ChatGPT agent 平常不顯示；在訊息裡點名（例如「請 Gemini 回答…」）就會分派過去，並在這個對話顯示分支，可點它繼續對話；開新對話時收回
+4. Gemini agent 平常不顯示；在訊息裡點名（例如「請 Gemini 回答…」）就會分派過去，並在這個對話顯示分支，可點它繼續對話；開新對話時收回
 5. 點關係圖上的 agent 可以直接對它說話，不經過分派；點中繼恢復自動分派
 6. 點最上面的 Claude / ChatGPT 切換主要 agent：沒有指定 `provider`、也沒有 `allowed_tools` 的 agent 會跟著換（圖片處理固定用 Claude）。兩邊的記憶分開，中途切換時看不到對方的內容。權限也分開。自動分派給另一家執行的 agent（例如 GPT 主導時的圖片處理）時，用兩邊較嚴格的權限
 
 每個 agent 在同一則對話裡各自保有記憶，彼此看不到對方的內容。自動分派時每則訊息會多一次 `claude` 呼叫。
+
+中繼會參考最近 3 輪對話（包含直接問 agent 的），所以 agent 問「要用方案 1、2 還是 3」時，可以直接回「3」或「同意」，會交回給提問的 agent。太長的回覆會省略中間；這些內容會送給 Claude，包含 Gemini、ChatGPT agent 的回覆。
 
 agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網頁即可：
 
@@ -134,6 +136,7 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 | `agents[].instructions` | 給該 agent 的角色說明 |
 | `agents[].provider` | 選填，`gemini` 表示由 Gemini 直接執行（純聊天，沒有工具）；`openai` 表示由 ChatGPT 透過 Codex CLI 執行；不填就是 Claude |
 | `agents[].discuss` | 選填，`true` 表示動手前先請其他 AI 審查方案（對有指定 `provider` 為 `gemini`、`openai` 的 agent 無效），見下方「AI 討論」 |
+| `agents[].discuss_rounds` | 選填，每個 AI 最多審查幾次（1～5，預設 1），`discuss` 為 `true` 時才有作用 |
 | `agents[].model` | 選填，該 agent 專用的模型 |
 | `agents[].allowed_tools` | 選填，不需確認就能用的工具，例如只放行 `python {BASE}/tools/gemini.py` |
 
@@ -145,12 +148,14 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 
 ```
 中繼選出 agent → 提出方案（先不改檔）
-      → 請其他 AI 審查（每個 AI 只有一次）→ 結果傳回，由主要 agent 決定怎麼修改
+      → 請其他 AI 審查→ 結果傳回，由主要 agent 決定怎麼修改
+      → 還沒同意就修改後再送審（程式開發最多 3 次，其他 agent 只審查一次）
       → 動手並測試 → 回覆附上「討論結果」
 ```
 
 - **開關**：右上角 MCP 圖示的「💬 AI 討論」，預設開啟。下面可勾選要參與的 AI（預設全部），勾選會記住；尚未設定的無法勾選。沒有 AI 可參與時由主要 agent 自己完成
 - **範圍**：圖形模式中 `discuss` 為 `true` 的 agent（預設是程式開發、文件撰寫、資料分析）。簡單問答與例行操作（如 commit）不會討論；同時分派給多個 agent 時也不討論
+- **次數**：每個 AI 分開計算，以一則訊息為單位；已同意、無法參與或到達上限就不再審查，仍不同意時由主要 agent 決定。次數在 `agents.json` 的 `discuss_rounds` 調整；次數越多，花的時間和用量越多
 - **底層路徑**：「對話對象」旁的 ⓘ 小圖示，點開可看用了哪些工具與 subagent；平常收起，執行中變黃、有失敗變紅
 - **關係圖**：開啟時，會討論的 agent 下方列出審查者：○ 尚未詢問、名稱發亮且虛線轉動為審查中、✓ 同意、✕ 需要修改或不建議、⚠ 無法參與、■ 已停止；結果會沿線傳回主要 agent。滑鼠移上去有文字說明。平常顯示上次的結論
 - **權限**：審查者只提供意見，固定唯讀，不受「權限」選單影響，也不載入你另外裝的 MCP 與 hooks。ChatGPT 用唯讀沙箱，可以自己讀對話目錄的檔案；Claude 只有讀檔工具；Gemini 只看得到傳過去的內容
@@ -173,7 +178,7 @@ Gemini 用在「AI 討論」和圖形模式的「✨ Gemini」agent（純聊天�
 
 ## ChatGPT（API 或訂閱）
 
-CLI 模式的「GPT (Codex)」，以及圖形模式的「🤖 ChatGPT」agent，都透過官方 [Codex CLI](https://developers.openai.com/codex/cli) 在對話目錄執行，可以讀檔、改檔。
+CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主要 agent 時，都透過官方 [Codex CLI](https://developers.openai.com/codex/cli) 在對話目錄執行，可以讀檔、改檔。
 
 1. 安裝 Codex CLI：`winget install OpenAI.Codex`，然後重新啟動伺服器
 2. 點右上角的 MCP 圖示，在「🤖 ChatGPT」選擇授權方式：
@@ -203,7 +208,7 @@ CLI 模式的「GPT (Codex)」，以及圖形模式的「🤖 ChatGPT」agent，
 
 ## OpenAI 工具 (tools/openai_chat.py)
 
-可在 `agents.json` 自訂 agent 來呼叫的小工具，用 OpenAI API 詢問 GPT、看圖或生成圖片。內建的 ChatGPT agent 已改用 Codex CLI，不再使用它。
+可在 `agents.json` 自訂 agent 來呼叫的小工具，用 OpenAI API 詢問 GPT、看圖或生成圖片。內建的 agent 不使用它。
 
 1. 把 OpenAI API key 存成專案根目錄的 `openai_key.txt`（已加入 `.gitignore`），或設定環境變數 `OPENAI_API_KEY` 後重新啟動伺服器
 2. 換模型：設定環境變數 `OPENAI_TEXT_MODEL`（預設 `gpt-5-mini`）或 `OPENAI_IMAGE_MODEL`（預設 `gpt-image-1`）

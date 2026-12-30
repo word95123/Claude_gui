@@ -8,6 +8,7 @@
     {
       "id": "coder",
       "discuss": true,
+      "discuss_rounds": 3,
       "name": "程式開發",
       "icon": "💻",
       "description": "撰寫、修改、除錯程式碼，解釋程式，執行指令與測試",
@@ -39,14 +40,6 @@
         "Bash(python {BASE}/tools/gemini.py:*)",
         "PowerShell(python {BASE}/tools/gemini.py:*)"
       ]
-    },
-    {
-      "id": "chatgpt",
-      "name": "ChatGPT",
-      "icon": "🤖",
-      "provider": "openai",
-      "description": "使用者明確要求用 ChatGPT / GPT / OpenAI / Codex 回答或處理、想聽 GPT 的意見，或要拿 GPT 跟其他 agent 比較。可以讀寫工作目錄的檔案",
-      "instructions": "你是 ChatGPT，直接回答使用者或在工作目錄完成任務；修改檔案後簡短說明改了什麼。做不到的事請直接說明，不要假裝完成。預設用繁體中文。"
     },
     {
       "id": "gemini",
