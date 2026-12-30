@@ -468,7 +468,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     <div class="tcard" id="discussCard">
       <div class="trow"><span>💬</span><span class="tt">AI 討論</span>
         <label class="sw"><input type="checkbox" id="discussToggle" aria-label="AI 討論"><span></span></label></div>
-      <div class="tdesc">圖形模式中，主要 agent 會先提出方案，透過 MCP 請其他 AI 審查一次，再決定怎麼修改並動手。方案與相關程式碼會送到勾選的 AI，機密專案請關閉。</div>
+      <div class="tdesc">圖形模式中，主要 agent 會先提出方案，透過 MCP 請其他 AI 審查，再決定怎麼修改並動手。程式開發不同意時會修改後再送審，每個 AI 最多 3 次；其他 agent 只審查一次（可在 <code>agents.json</code> 調整）。方案與相關程式碼會送到勾選的 AI，機密專案請關閉。</div>
       <div class="tdesc">🔒 審查者固定唯讀，不受上方「權限」影響。</div>
       <div id="discussWho" role="group" aria-label="參與討論的 AI"></div>
       <div class="tdesc" id="discussStatus" aria-live="polite"></div>
@@ -718,8 +718,11 @@ function tokenInfo(u){
 // AI 討論：主要 agent 透過 MCP (tools/ai_mcp.py) 請其他 AI 審查方案
 const REVIEWERS = {claude: ['✳️', 'Claude'], gpt: ['🤖', 'ChatGPT'], gemini: ['✨', 'Gemini']};
 const reviewer = name => REVIEWERS[(name || '').match(/^mcp__ai_discuss__ask_(claude|gpt|gemini)$/)?.[1]];
+const refused = p => !!p.isError && resultText(p.result).startsWith('未送審：');   // ai_mcp.py 擋下的重複詢問，不算審查
+const reviewNo = (parts, p) => parts.slice(0, parts.indexOf(p) + 1).filter(x => x.kind === 'tool' && x.name === p.name && x.ag === p.ag && !refused(x)).length;   // 這個 AI 的第幾次審查
 function verdict(p){   // [樣式, 文字]
   if (p.result === undefined) return ['', '審查中'];
+  if (refused(p)) return ['', '未送審'];
   if (p.isError) return ['no', '無法參與'];
   const v = resultText(p.result).match(/結論[*\s]*[：:][*\s]*(同意|需要修改|不建議)/)?.[1];
   return v ? [{同意: 'ok', 需要修改: 'fix', 不建議: 'no'}[v], v] : ['', '已回覆'];
@@ -727,8 +730,8 @@ function verdict(p){   // [樣式, 文字]
 function reviewHtml(p, msg){
   const [icon, name] = reviewer(p.name), v = verdict(p), i = p.input || {};
   const st = {running: 'run', done: 'ok'}[toolState(p, !!msg.live)] || 'bad';
-  const label = p.result === undefined && !msg.live ? '已停止' : v[1];
-  return `<details class="tool review" data-k="${esc((p.ag || '') + '/' + p.id)}"><summary><span class="st ${st}"></span><span class="n">${icon} ${name} 審查</span><span class="vd ${v[0]}">${label}</span><span class="a">${esc(String(i.goal || '').slice(0, 200))}</span></summary><div class="bd">`
+  const label = p.result === undefined && !msg.live ? '已停止' : v[1], no = refused(p) ? 0 : reviewNo(msg.parts, p);
+  return `<details class="tool review" data-k="${esc((p.ag || '') + '/' + p.id)}"><summary><span class="st ${st}"></span><span class="n">${icon} ${name} ${no > 1 ? `第 ${no} 次` : ''}審查</span><span class="vd ${v[0]}">${label}</span><span class="a">${esc(String(i.goal || '').slice(0, 200))}</span></summary><div class="bd">`
     + (p.result !== undefined ? md(clip(resultText(p.result))) : '')
     + `<div class="revask">送審的內容</div><pre><code>${esc(clip([i.goal && '[目標]\n' + i.goal, i.proposal && '[方案]\n' + i.proposal, i.context && '[背景]\n' + i.context].filter(Boolean).join('\n\n')))}</code></pre></div></details>`;
 }
@@ -1209,6 +1212,17 @@ function agentHistories(c){
   return out;
 }
 
+// 給中繼看的最近幾輪對話 (包含直接問 agent 的)，它才知道「3」「同意」是在回答誰。長度由伺服器裁切
+function routeHistory(c){
+  const out = [];
+  c.messages.forEach((m, i) => {
+    const rt = m.role === 'assistant' && (m.parts || []).find(p => p.kind === 'route' && p.agents), u = c.messages[i-1];
+    if (!rt || u?.role !== 'user') return;
+    out.push({user: u.text || '', agents: rt.agents.map(a => ({id: a.id, text: replyText(m.parts.filter(p => p.ag === a.id && !p.parent))}))});
+  });
+  return out.slice(-3);
+}
+
 // ---------- 圖形模式 ----------
 // 最上面選主要 agent (Claude / GPT)，中繼負責分派，各 agent 在下；點 agent 可直接對它說話，執行時節點與連線會動態顯示狀態
 let AGENTS = {router: {name: '中繼'}, agents: []};
@@ -1580,7 +1594,7 @@ function drawReviews(){
   document.querySelectorAll('.grev').forEach(el => {
     const id = el.parentElement.dataset.id, last = {};
     const mine = !!route && (route.agents ? route.agents.some(a => a.id === id) : route.agent === id);
-    if (mine) for (const p of m.parts) if (p.kind === 'tool' && (p.ag || route.agent) === id && reviewer(p.name)) last[reviewer(p.name)[1]] = p;
+    if (mine) for (const p of m.parts) if (p.kind === 'tool' && (p.ag || route.agent) === id && reviewer(p.name) && !refused(p)) last[reviewer(p.name)[1]] = p;
     const asked = Object.keys(last), now = live && mine;
     // 執行中以伺服器決定的參與者為準；同時分派給多個 agent 時不討論，所以是空的
     const names = now || asked.length ? [...new Set([...(route.discuss || []), ...asked])] : discussOn().map(w => w.name).filter(n => n !== agentFamily(agentById(id)));
@@ -1588,9 +1602,10 @@ function drawReviews(){
     if (el.hidden) return;
     const items = names.map(n => {
       const p = last[n]; if (!p) return [n, '', '○', now ? '這一輪還沒詢問' : asked.length ? '上次沒有詢問' : '需要時會請它審查'];
-      if (p.result === undefined) return toolState(p, now) === 'running' ? [n, 'run', '', '審查中'] : [n, '', '■', '已停止'];
+      const no = reviewNo(m.parts, p), nth = no > 1 ? `第 ${no} 次` : '';
+      if (p.result === undefined) return toolState(p, now) === 'running' ? [n, 'run', '', nth + '審查中'] : [n, '', '■', '已停止'];
       const v = verdict(p), cls = p.isError ? 'warn' : v[0], txt = v[1];   // 無法參與不算不同意
-      return [n, cls, {ok: '✓', fix: '✕', no: '✕', warn: '⚠'}[cls] || '●', (now ? '' : '上次：') + txt];
+      return [n, cls, {ok: '✓', fix: '✕', no: '✕', warn: '⚠'}[cls] || '●', (now ? '' : '上次：') + txt + (nth && `（${nth}審查）`)];
     });
     el.classList.toggle('review', items.some(x => x[1] === 'run'));
     const html = '<svg><rect/></svg>' + (items.some(x => 'ok fix no warn'.includes(x[1] || '-')) ? '' : '💬') + items.map(([n, cls, mark, txt]) => `<span class="${cls}"><i>${mark}</i>${n}</span>`).join('');
@@ -1876,6 +1891,7 @@ async function send(){
   c.gemini = gem ? model : '';   // 這個對話最後使用的 Gemini 模型；空字串 = 不是 Gemini
   c.gpt = gpt ? model : '';
   const history = gem ? gemHistory(c) : undefined, histories = mode === 'graph' ? agentHistories(c) : undefined;
+  const routeHist = mode === 'graph' && !gTarget() ? routeHistory(c) : undefined;
   c.cwd = c.cwd || cwd;  // 舊對話第一次執行時固定下來，之後改預設目錄不會影響它
   if (!c.title) c.title = (text || imgs.find(i => !i.isImg)?.name || '圖片').slice(0, 40);
   const um = {role:'user', text, images: imgs.filter(i => i.isImg).map(i => i.url),
@@ -1895,7 +1911,7 @@ async function send(){
     const res = await fetch('/api/chat', {method:'POST', headers:H, signal: ctrl.signal, body: JSON.stringify({
       run_id: runId, mode, message: text, files: imgs.map(i => i.file),
       session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
-      agent_history: histories, discuss: mode === 'graph' && settings.discuss !== false && discussWho().filter(w => w.on).map(w => w.id),
+      agent_history: histories, route_history: routeHist, discuss: mode === 'graph' && settings.discuss !== false && discussWho().filter(w => w.on).map(w => w.id),
       skill: c.description || '', skill_title: c.title || '',
       permission_mode: (pmIsGpt() ? settings.pmGpt : settings.pm) || 'default',
       permissions: {claude: settings.pm || 'default', gpt: settings.pmGpt || 'default'}, model, history, cwd: c.cwd || ''
@@ -2187,7 +2203,7 @@ function askToken(){
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude && famOf(curModel()) === 'Claude'){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 18;
+    const SERVER_API = 21;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';

@@ -1,5 +1,31 @@
 # 修改清單
 
+## 2026-12-30：拿掉關係圖下方的 ChatGPT agent
+
+| 項目 | 內容 |
+|---|---|
+| `agents.json` | 移除 ChatGPT agent，不再出現方塊，也不會被分派；要用 ChatGPT 改點最上面切換主要 agent |
+| `server.py` | 點名 ChatGPT 時提示怎麼切換，不讓其他模型代替它回答；API 版本 21（需重啟伺服器） |
+| 測試 | 擴充 `tests/test_graph.py`、`tests/test_ui.py` |
+
+## 2026-12-30：程式開發的 AI 討論可以審查多次
+
+| 項目 | 內容 |
+|---|---|
+| `agents.json` | 新增 `discuss_rounds`；程式開發設為 3，其他 agent 維持一次 |
+| `tools/ai_mcp.py`、`server.py` | 不同意時修改後再送審，並附上次的意見；同意、無法參與、到達上限或內容沒有修改時不送出；API 版本 20（需重啟伺服器） |
+| `static/index.html` | 審查卡片與關係圖顯示第幾次；被擋下的詢問不會蓋掉原本的結論 |
+| 測試 | 擴充 `tests/test_discuss.py`、`tests/test_ui.py` |
+
+## 2026-12-30：中繼看得懂對 agent 的回覆
+
+原因：中繼每次只收到最新一則訊息，不知道 agent 剛問了什麼，回「3」或「同意」會被當成新問題交給一般問答。
+
+| 項目 | 內容 |
+|---|---|
+| `static/index.html`、`server.py` | 分派時附上最近 3 輪對話；回答會交回提問的 agent，交辦說明寫出所選的內容；分不清在回答誰時先確認；API 版本 19（需重啟伺服器） |
+| 測試 | 擴充 `tests/test_graph.py`、`tests/test_ui.py` |
+
 ## 2026-12-30：模型選單顯示版本與說明
 
 | 項目 | 內容 |

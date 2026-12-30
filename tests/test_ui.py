@@ -45,6 +45,9 @@ await p;ok('收起時狀態仍會更新',det.className===''&&det.getAttribute('a
 det.click();ok('點開',lanes().length===1&&det.getAttribute('aria-expanded')==='true');
 ok('回覆分開顯示',document.querySelectorAll('.agsec').length===2);
 ok('預設顯示第一個分頁',active()==='Claude'&&lanes().length===1&&lanes()[0].textContent.includes('沒有使用工具'));
+{let sent;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/chat')sent=JSON.parse(o.body);return of(u,o)};
+ cur().messages[1].parts.push({kind:'text',text:'SUB',ag:'cl',parent:'x'});await go('PAIR 2');window.fetch=of;const h=sent.route_history;
+ ok('中繼收得到上一輪各 agent 的回覆',h.length===1&&h[0].user==='PAIR 1'&&h[0].agents.find(a=>a.id==='cl').text==='CLAUDE-REPLY'&&h[0].agents.find(a=>a.id==='gem').text.includes('你好'),JSON.stringify(h));tab('Claude')}
 tab('Gemini');ok('Gemini agent 的底層是 Gemini API',active()==='Gemini'&&lanes().length===1&&lanes()[0].textContent.includes('Gemini API'));
 
 // 重播 Claude 開 subagent 的事件
@@ -161,6 +164,17 @@ ok('只有圖片處理用 Gemini 時不顯示分支',ids()===FIX);
 $('#newChat').click();pickTarget('chatgpt');$('#newChat').click();
 ok('選了沒用，開新對話也收回',settings.graphTarget===''&&ids()===FIX);
 openPanel('');
+"""
+
+# 內建的 agents.json 沒有 ChatGPT agent：以前分派給它的對話仍可打開，但不再畫出方塊
+NO_GPT = r"""
+await W(()=>GEM.configured&&node('coder')&&document.activeElement===inp);
+ok('沒有 ChatGPT agent',!agentById('chatgpt')&&!!agentById('gemini')&&document.querySelectorAll('.glead').length===2);
+settings.graphTarget='chatgpt';applySettings();ok('失效的對話對象回到自動分派',gTarget()===''&&node('router').classList.contains('sel'));
+const run=(id,name,t)=>[{role:'user',text:'q'},{role:'assistant',parts:[{kind:'route',agent:id,name,agents:[{id,name,state:'done',provider:id==='gemini'?'gemini':'openai'}]},{kind:'text',ag:id,text:t}]}];
+store.chats=[{id:'old',mode:'graph',title:'t',messages:run('chatgpt','ChatGPT','OLD-REPLY')}];store.current='old';renderChat();
+ok('舊回覆還在，圖上沒有方塊',$('#msgs').textContent.includes('OLD-REPLY')&&$('#msgs').textContent.includes('ChatGPT')&&!node('chatgpt')&&lanes().length===0);
+cur().messages.push(...run('gemini','Gemini','G'));renderChat();ok('Gemini 分支照常出現',!!node('gemini')&&!node('chatgpt')&&active()==='Gemini');
 """
 
 # ChatGPT：設定面板的兩種授權方式、模型選單、對話
@@ -325,6 +339,10 @@ res2('g','結論：需要修改');use2('h','gemini');res2('h','結論：同意')
 ok('結果傳回主要 agent',node('cl').querySelector('.gstat').textContent==='依審查結果修正'&&leadN('claude').className.includes('back')&&edge('cl').includes('back')&&leadE().includes('back'),edge('cl')+'/'+leadE());
 e2({type:'assistant',message:{id:'mx',content:[{type:'text',text:'改好了'}]}});ok('傳回的動畫不會一閃而過',edge('cl').includes('back'));
 await new Promise(r=>setTimeout(r,2700));ok('之後繼續執行',edge('cl').includes('dispatch')&&!leadN('claude').className.includes('back')&&leadE().includes('done'),edge('cl')+'/'+leadE());
+use2('g2','gpt');ok('再次送審會重新顯示審查中',marks()==='ChatGPT:run,✓Gemini:ok'&&rev().title.includes('第 2 次審查中'),rev().title);
+res2('g2','結論：同意');use2('h2','gemini');e2({type:'user',message:{content:[{type:'tool_result',tool_use_id:'h2',content:'未送審：Gemini 已經同意了',is_error:true}]}});
+ok('顯示最新結論，被擋下的不會蓋掉',marks()==='✓ChatGPT:ok,✓Gemini:ok'&&rev().title.includes('同意（第 2 次審查）'),marks()+rev().title);
+renderChat();ok('審查卡片標出第幾次',[...document.querySelectorAll('details.review')].map(x=>x.querySelector('.n').textContent.replace(/^\S+ /,'')+'/'+x.querySelector('.vd').textContent).join()==='ChatGPT 審查/需要修改,Gemini 審查/同意,ChatGPT 第 2 次審查/同意,Gemini 審查/未送審',[...document.querySelectorAll('details.review')].map(x=>x.querySelector('.n').textContent+x.querySelector('.vd').textContent));
 use2('k','gpt');running=null;graphFromChat();ok('停止後圖上不會一直審查中',marks()==='■ChatGPT:,✓Gemini:ok'&&rev().title.includes('已停止'),marks());
 store.current=null;agentById('cl').follow=true;applySettings();
 leadN('gpt').click();ok('可以改用 GPT 當主要 agent',curModel()==='gpt:'&&leadN('gpt').getAttribute('aria-checked')==='true'&&!$('#gptModels').hidden&&$('#claudeModels').hidden&&node('cl').querySelector('.gmod').textContent.startsWith('GPT'));
@@ -388,12 +406,27 @@ class UiTest(unittest.TestCase):
         self.external(900)
 
     def external(self, width):
-        old, server.AGENTS_FILE = server.AGENTS_FILE, os.path.join(server.BASE, "agents.json")
+        # 內建設定再加上 ChatGPT agent，確認自訂的外部 agent 也能用
+        with open(os.path.join(server.BASE, "agents.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        data["agents"].insert(-1, {"id": "chatgpt", "name": "ChatGPT", "icon": "🤖", "provider": "openai"})
+        old, server.AGENTS_FILE = server.AGENTS_FILE, os.path.join(TMP.name, "agents_external.json")
         try:
+            with open(server.AGENTS_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f)
             with open(providers.KEY_FILE, "w") as f:
                 f.write(base.GOOD)
             self.check(run_page(EXTERNAL, width=width))
             self.check(run_page(REVIEW_LAYOUT, width=width, shot=os.environ.get("UI_SHOT") and "%s_%d.png" % (os.environ["UI_SHOT"], width)))
+        finally:
+            server.AGENTS_FILE = old
+
+    def test_no_gpt_agent(self):
+        old, server.AGENTS_FILE = server.AGENTS_FILE, os.path.join(server.BASE, "agents.json")
+        try:
+            with open(providers.KEY_FILE, "w") as f:
+                f.write(base.GOOD)
+            self.check(run_page(NO_GPT))
         finally:
             server.AGENTS_FILE = old
 

@@ -26,10 +26,10 @@ if "--input-format" in sys.argv:      # 只查模型清單
 text = sys.stdin.buffer.read().decode("utf-8")
 def out(o): print(json.dumps(o), flush=True)
 if "路由器" in text:
-    msg = text.split("<<<")[1]
+    msg = text.split("<<<")[-1]
     pick = lambda *ids: json.dumps({"agents": [{"agent": i, "task": "T-" + i} for i in ids], "reason": "R"})
     for key, res in (("PAIR", pick("gem", "cl", "gem", "none")), ("OLD", json.dumps({"agent": "cl", "task": "t"})),
-                     ("QUOTA", pick("quota", "cl")), ("SLOW", pick("slow", "cl")), ("LIST", text), ("BAD", "??")):
+                     ("QUOTA", pick("quota", "cl")), ("SLOW", pick("slow", "cl")), ("LIST", text), ("ECHO", json.dumps({"agent": "cl", "task": json.dumps(text)})), ("BAD", "??")):
         if key in msg:
             out({"result": res, "total_cost_usd": 0}); break
 else:
@@ -106,6 +106,36 @@ class GraphTest(unittest.TestCase):
         self.assertFalse(any(e["type"] == "route_start" for e in ev))
         self.assertTrue(route(ev)["direct"])
         self.assertEqual([m["role"] for m in base.SEEN[0]["messages"]], ["system", "user", "assistant", "user"])
+
+    def test_route_history(self):
+        prompt = lambda **kw: json.loads(route(graph("ECHO", **kw))["agents"][0]["task"])
+        plain = prompt()
+        self.assertNotIn("先前的對話", plain)
+        turn = lambda user, *replies: {"user": user, "agents": [{"id": i, "text": t} for i, t in replies]}
+        long = "HEAD" + "x" * 9000 + "方案 3：TAIL"
+        p = prompt(route_history=[turn("TOO-OLD", ("cl", "a")), turn("U1", ("cl", "y" * 2000)),
+                                  turn("U2", ("cl", "{braces}"), ("nobody", "UNKNOWN")), turn("U3", ("gem", "G-ASK"), ("cl", long))])
+        self.assertTrue(all(x in p for x in ("U1", "U2", "{braces}", "[gem（Gem）的回覆]\nG-ASK", "HEAD", "方案 3：TAIL", "中間省略", "不要因為訊息很短")))
+        self.assertFalse(any(x in p for x in ("TOO-OLD", "UNKNOWN", "y" * 1001, "x" * 8000)))
+        self.assertLess(p.index("U1"), p.index("方案 3：TAIL"))
+        self.assertLess(p.index("方案 3：TAIL"), p.index("ECHO"))
+        for bad in ("x", [1, None], [{"user": 1, "agents": "x"}], [{"agents": [1, {"id": []}, {"id": "nobody"}]}], []):
+            self.assertEqual(server.route_history(bad, [{"id": "cl"}]), "")
+
+    def test_no_gpt_agent(self):
+        prompt = lambda: json.loads(route(graph("ECHO"))["agents"][0]["task"])
+        self.assertIn("只交給 cl，", prompt())
+        with open(server.AGENTS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        data["agents"].append({"id": "g", "provider": "openai"})
+        old, server.AGENTS_FILE = server.AGENTS_FILE, os.path.join(TMP.name, "agents_gpt.json")
+        problem, server.openai_codex.problem = server.openai_codex.problem, lambda: ""
+        try:
+            with open(server.AGENTS_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            self.assertNotIn("目前沒有 ChatGPT agent", prompt())
+        finally:
+            server.AGENTS_FILE, server.openai_codex.problem = old, problem
 
     def test_no_key_not_routed(self):
         os.remove(providers.KEY_FILE)
