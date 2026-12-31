@@ -31,6 +31,9 @@ if BASE not in sys.path:   # 可攜版 (embeddable) Python 不會自動把程式
     sys.path.insert(0, BASE)
 import openai_codex  # noqa: E402
 import providers  # noqa: E402
+import qr  # noqa: E402
+import remote  # noqa: E402
+import runs  # noqa: E402
 
 STATIC = os.path.join(BASE, "static")
 UPLOADS = os.path.join(BASE, "uploads")
@@ -142,6 +145,10 @@ def extract_text(path):
 
 RUNS = {}            # run_id -> RunGroup
 RUNS_LOCK = threading.Lock()
+JOBS = {}            # run_id -> Job：背景執行中的任務 (寫檔失敗的紀錄也留在這裡)
+CHAT_RUNS = {}       # chat_id -> run_id：每個對話同時只能有一個任務
+MAX_RUN_SECONDS = 6 * 3600
+BUS = runs.Bus()     # 對話或任務有變動時通知所有開著的網頁
 MAX_AGENTS = 4       # 圖形模式一則訊息最多同時分派給幾個 agent
 
 
@@ -389,7 +396,7 @@ def load_token():
 
 
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 23
+API_VERSION = 24
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -401,6 +408,13 @@ HISTORY_LOCK = threading.Lock()   # Windows 上 os.replace 遇到開啟中的檔
 
 def chat_path(cid):
     return os.path.join(HISTORY, cid + ".json") if cid and CHAT_ID.fullmatch(cid) else None
+
+
+def running_id(cid):
+    """對話正在執行的 run_id。結束事件已經送出、只剩整理紀錄時就不算 (網頁可以送下一則，伺服器會等它收尾)"""
+    rid = CHAT_RUNS.get(cid, "")
+    job = JOBS.get(rid)
+    return "" if job and job.log and job.log.ended else rid
 
 
 def list_chats():
@@ -418,7 +432,7 @@ def list_chats():
                 continue
             out.append({"revision": c.get("revision", 0), "id": fn[:-5], "title": c.get("title") or "", "mode": c.get("mode") or "claude",
                         "updated": c.get("updated") or 0, "description": c.get("description") or "",
-                        "cwd": c.get("cwd") or ""})
+                        "cwd": c.get("cwd") or "", "running": running_id(fn[:-5])})
     out.sort(key=lambda c: c["updated"], reverse=True)
     return out
 
@@ -450,9 +464,13 @@ def atomic_json(path, data):
     os.replace(tmp, path)
 
 
-def change_chat(cid, revision, data=None, partial=False):
+ANY = object()   # 不檢查 revision (伺服器自己更新執行中的對話)
+
+
+def change_chat(cid, revision, data=None, partial=False, bump=True):
+    """data 可以是函式：收到目前的對話，回傳要更新的欄位。bump=False：只補上執行狀態，不算使用者看得到的變更"""
     path = chat_path(cid)
-    if revision is not None and (type(revision) is not int or revision < 0):
+    if revision is not ANY and revision is not None and (type(revision) is not int or revision < 0):
         raise ValueError("revision 格式錯誤")
     with HISTORY_LOCK:
         try:
@@ -466,15 +484,22 @@ def change_chat(cid, revision, data=None, partial=False):
         except FileNotFoundError:
             old = {"messages": [], "mode": "claude", "updated": int(time.time() * 1000)}
             current = None
-        if current != revision or (data is None and current is None):
+        if (revision is ANY and current is None) or (revision is not ANY and current != revision) or (data is None and current is None):
             raise Conflict("對話已變更或刪除，請保留本機內容後重新載入")
         if data is None:
             os.remove(path)
+            BUS.touch()
             return {}
-        chat = dict(old if partial else {}, **data)
-        chat.update(id=cid, revision=(current or 0) + 1)
+        chat = dict(old if partial else {}, **(data(old) if callable(data) else data))
+        chat.update(id=cid, revision=(current or 0) + (1 if bump else 0))
         atomic_json(path, chat)
-        return {"revision": chat["revision"]}
+    if bump:
+        BUS.touch()
+    return {"revision": chat["revision"]}
+
+
+def run_path(run_id):
+    return os.path.join(HISTORY, "runs", run_id + ".jsonl")
 
 
 MAX_TITLE, MAX_DESC = 100, 20000
@@ -1016,8 +1041,25 @@ class ClientGone(Exception):
 CLIENT_GONE = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, ClientGone)
 
 
+def remote_denied(body):
+    """手機不能做的事，回傳原因 (None = 可以)。路由與 chat() 執行入口都會檢查，沒有可以放行的設定"""
+    mode = body.get("mode", "claude")
+    if mode not in ("claude", "graph", "assistant"):
+        return "手機不能使用 Shell 模式"
+    given = body.get("permissions")
+    if "bypassPermissions" in [body.get("permission_mode")] + (list(given.values()) if isinstance(given, dict) else []):
+        return "手機不能使用 bypassPermissions (全部允許)"
+    if mode == "claude":
+        gpt = str(body.get("model") or "").startswith(openai_codex.PREFIX)
+        message = str(body.get("message") or "").strip()
+        if (codex_slash if gpt else slash_command)(message)[0] == "cli":
+            return "這個斜線指令會直接執行 CLI，只能在電腦上使用"
+    return None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ClaudeGUI/1.0"
+    remote = False   # True = 從手機連線進來 (RemoteHandler)，權限受 remote_denied 限制
 
     def handle_one_request(self):
         # 對方已經離開，回應沒人收，直接結束這個連線；不要讓 socketserver 印出整段 traceback
@@ -1169,19 +1211,76 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _sse(self, obj):
+        self._sse_raw(b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n\n")
+
+    def _sse_raw(self, data):
         try:
-            data = ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
             with self._sse_lock:
                 self.wfile.write(data)
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             raise ClientGone()
 
+    # ---------- 同步：網頁讀取執行紀錄與變更通知 ----------
+    def _stream_ok(self):
+        """這個串流是否可以繼續 (手機被撤銷或連線關閉時停止)"""
+        return True
+
+    def run_events(self, rid):
+        """GET /api/runs/<id>/events?after=N：先補送 N 之後的事件，執行中就繼續即時送出"""
+        after = (parse_qs(urlparse(self.path).query).get("after") or ["0"])[0]
+        after = int(after) if re.fullmatch(r"[0-9]{1,12}", after) else 0
+        job = JOBS.get(rid)
+        if job:
+            job.ready.wait()   # 剛建立、紀錄還沒開好
+        if job and job.log:
+            batches = job.log.follow(after)
+        elif os.path.isfile(run_path(rid)):
+            batches = runs.read_file(run_path(rid), after)
+        else:
+            return self._json(404, {"error": "找不到這次的執行紀錄"})
+        try:
+            self._sse_start()
+            caught_up, last = False, time.time()
+            for batch in batches:
+                if not self._stream_ok():
+                    return
+                if batch:
+                    self._sse_raw(b"".join(b"data: " + line + b"\n\n" for line in batch))
+                    last = time.time()
+                if len(batch) < 200 and not caught_up and job:   # 補完了，之後都是即時的
+                    caught_up = True
+                    self._sse({"live": True})
+                if time.time() - last > 15:
+                    self._sse_raw(b": ping\n\n")
+                    last = time.time()
+        except ClientGone:
+            pass
+        finally:
+            batches.close()
+
+    def bus_events(self):
+        """GET /api/events：有變更就送 changed，網頁收到後重新讀取清單。連上時一定先送一次"""
+        try:
+            self._sse_start()
+            seen, last = None, 0
+            while self._stream_ok():
+                now = BUS.wait(seen, 1)
+                if now != seen:
+                    seen, last = now, time.time()
+                    self._sse({"type": "changed"})
+                    time.sleep(0.2)   # 連續變更合併成一次
+                elif time.time() - last > 15:
+                    self._sse_raw(b": ping\n\n")
+                    last = time.time()
+        except ClientGone:
+            pass
+
     # ---------- routes ----------
     def do_GET(self):
         path = urlparse(self.path).path
-        if path in ("/", "/index.html"):
-            return self._file(os.path.join(STATIC, "index.html"), "text/html; charset=utf-8")
+        if path in PAGES:
+            return self._file(os.path.join(STATIC, PAGES[path][0]), PAGES[path][1])
         if not self._authorized():
             return self._json(401, {"error": "unauthorized"})
         if path == "/api/config":
@@ -1190,9 +1289,18 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 stale = False
             return self._json(200, {"cwd": CONFIG["cwd"], "claude": CLAUDE,
-                                    "platform": sys.platform, "api": API_VERSION, "stale": stale})
+                                    "platform": sys.platform, "api": API_VERSION, "stale": stale, "remote": self.remote})
         if path == "/api/chats":
             return self._json(200, {"chats": list_chats()})
+        if path == "/api/events":
+            return self.bus_events()
+        m = re.match(r"^/api/runs/([A-Za-z0-9_-]{1,128})/events$", path)
+        if m:
+            return self.run_events(m.group(1))
+        if path == "/api/remote":
+            return self.remote_status()
+        if path == "/api/remote/ca.crt":
+            return self.remote_ca()
         if path == "/api/agents":
             return self._json(200, load_agents())
         if path == "/api/assistant":
@@ -1264,6 +1372,10 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("mode", "claude") not in ("claude", "shell", "graph", "assistant"):
                 return self._json(400, {"error": "無效的對話模式"})
             return self.run_chat(body)
+        if path == "/api/runs":
+            return self.start_run(body)
+        if path == "/api/remote":
+            return self.remote_setup(body)
         if path in ("/api/openai/key", "/api/openai/mode", "/api/openai/login", "/api/openai/cancel"):
             return self.openai_setup(path.rsplit("/", 1)[1], body)
         if path == "/api/gemini/key":   # 設定 / 移除 (空字串) Gemini API key
@@ -1336,11 +1448,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "格式錯誤"})
         if not all(isinstance(m, dict) for m in body["messages"]) or type(body.get("updated", 0)) not in (int, float):
             return self._json(400, {"error": "對話格式錯誤"})
+        self._settle(cid)
+        if CHAT_RUNS.get(cid):
+            return self._json(409, {"error": "這個對話正在執行中"})
         return self._change_chat(cid, body.get("revision"), body)
 
-    def _change_chat(self, *args):
+    def _change_chat(self, *args, then=None):
         try:
             result = change_chat(*args)
+            if then:
+                then()
         except Conflict as e:
             return self._json(409, {"error": str(e)})
         except json.JSONDecodeError:
@@ -1361,7 +1478,40 @@ class Handler(BaseHTTPRequestHandler):
         rev = parse_qs(urlparse(self.path).query).get("revision", [""])[0]
         if not re.fullmatch(r"[0-9]{1,20}", rev):
             return self._json(400, {"error": "需要 revision"})
-        return self._change_chat(cid, int(rev))
+        self._settle(cid)
+        with RUNS_LOCK:
+            if cid in CHAT_RUNS:
+                return self._json(409, {"error": "這個對話正在執行中，請先停止"})
+            CHAT_RUNS[cid] = ""       # 刪除期間不能開始新的任務
+        try:
+            old = json.loads((read_chat(cid) or b'{"messages": []}').decode("utf-8"))["messages"]
+        except (OSError, ValueError):
+            old = []
+        try:
+            self._change_chat(cid, int(rev), then=lambda: self._remove_runs(cid, old))
+        finally:
+            with RUNS_LOCK:
+                CHAT_RUNS.pop(cid, None)
+
+    @staticmethod
+    def _settle(cid):
+        """上一個任務已經跑完、只差存檔時稍等一下：網頁收到結束就可能立刻送下一則"""
+        job = JOBS.get(CHAT_RUNS.get(cid))
+        if job and job.ending:
+            job.finished.wait(30)
+
+    @staticmethod
+    def _remove_runs(cid, messages):
+        for m in messages:
+            rid = m.get("run_id") if isinstance(m, dict) else None
+            if not isinstance(rid, str) or not runs.RUN_ID.match(rid):
+                continue
+            JOBS.pop(rid, None)
+            if (runs.read_head(run_path(rid)) or {}).get("chat") == cid:   # 只刪這個對話自己的紀錄
+                try:
+                    os.remove(run_path(rid))
+                except OSError:
+                    pass
 
     def upload(self, body):
         """上傳任何檔案 (base64 data URL)。圖片用 MIME 決定副檔名，其他檔案保留原本的副檔名"""
@@ -1391,6 +1541,75 @@ class Handler(BaseHTTPRequestHandler):
                          "kind": "image" if is_image(name) else "file", "size": len(raw), "orig": orig,
                          "text": bool(txt), "text_error": txt_err})
 
+    # ---------- 手機連線設定 (只有這台電腦的瀏覽器可以用) ----------
+    def remote_status(self, **extra):
+        if not self._is_local():
+            return self._json(403, {"error": "手機連線只能在這台電腦上設定"})
+        return self._json(200, dict(REMOTE.status(), **extra))
+
+    def remote_ca(self):
+        ca = REMOTE.ca() if self._is_local() else None
+        if not ca:
+            return self._json(404, {"error": "還沒有憑證"})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-x509-ca-cert")
+        self.send_header("Content-Disposition", 'attachment; filename="claude-gui-ca.crt"')
+        self.send_header("Content-Length", str(len(ca)))
+        self.end_headers()
+        self.wfile.write(ca)
+
+    def remote_setup(self, body):
+        if not self._same_origin() or not self._is_local():
+            return self._json(403, {"error": "手機連線只能在這台電腦上設定"})
+        action, extra = body.get("action"), {}
+        try:
+            if action == "on":
+                remote_start(str(body.get("ip") or ""))
+            elif action == "off":
+                REMOTE.stop()
+            elif action == "pair":
+                code = REMOTE.new_code()
+                extra = {"code": code, "seconds": remote.PAIR_SECONDS, "qr": qr.svg(REMOTE.url + "#pair=" + code)}
+            elif action == "revoke":
+                REMOTE.revoke(str(body.get("id") or ""))
+            else:
+                return self._json(400, {"error": "不支援的動作"})
+        except (remote.RemoteError, OSError, ValueError) as e:
+            return self._json(400, {"error": str(e)})
+        return self.remote_status(**extra)
+
+    # ---------- 背景執行 ----------
+    def start_run(self, body):
+        """POST /api/runs：開始執行後立即回覆，過程由 /api/runs/<id>/events 讀取。同一個 run_id 重送不會執行兩次"""
+        rid, cid, chat, user = body.get("run_id"), body.get("chat_id"), body.get("chat"), body.get("user")
+        if not isinstance(rid, str) or not runs.RUN_ID.match(rid) or not isinstance(cid, str) or not chat_path(cid):
+            return self._json(400, {"error": "run_id 或 chat_id 格式錯誤"})
+        if body.get("mode", "claude") not in ("claude", "shell", "graph"):
+            return self._json(400, {"error": "無效的對話模式"})
+        if not isinstance(chat, dict) or not isinstance(user, dict):
+            return self._json(400, {"error": "缺少對話內容"})
+        denied = remote_denied(body) if self.remote else None
+        if denied:
+            return self._json(403, {"error": denied})
+        self._settle(cid)
+        with RUNS_LOCK:
+            job = JOBS.get(rid)
+            known = job.chat_id if job else (runs.read_head(run_path(rid)) or {}).get("chat")
+            if known is None:
+                if cid in CHAT_RUNS:
+                    return self._json(409, {"error": "這個對話正在執行中，請等它完成或先停止", "running": True})
+                job = JOBS[rid] = Job(self, body)
+                CHAT_RUNS[cid] = rid
+        if known is not None and known != cid:
+            return self._json(409, {"error": "run_id 已被使用"})
+        if known is None:
+            threading.Thread(target=job.work, daemon=True).start()
+        if job:
+            job.ready.wait()
+            if job.reject:
+                return self._json(*job.reject)
+        self._json(202, {"ok": True, "run_id": rid, "revision": job.revision if job else None})
+
     def run_chat(self, body):
         run_id = body.setdefault("run_id", str(uuid.uuid4()))
         assistant = body.get("mode") == "assistant"
@@ -1416,6 +1635,9 @@ class Handler(BaseHTTPRequestHandler):
             self.active.kill()
 
     def chat(self, body):
+        denied = remote_denied(body) if self.remote else None
+        if denied:   # 路由已經擋過；這裡是最後一道，在啟動任何程式之前
+            return self._json(403, {"error": denied})
         run_id = body["run_id"]
         mode = body.get("mode", "claude")
         message = (body.get("message") or "").strip()
@@ -1875,7 +2097,10 @@ class Handler(BaseHTTPRequestHandler):
         cmd = [CLAUDE, "-p", "--output-format", "stream-json", "--verbose",
                "--include-partial-messages", "--add-dir", UPLOADS]
         pm = body.get("permission_mode") or "default"
-        if pm in PERMISSION_MODES and pm != "default":
+        if self.remote and pm not in ("acceptEdits", "plan"):
+            pm = "default"
+            cmd += ["--permission-mode", pm]   # 明確指定，否則會沿用這台電腦全域設定的模式 (可能是全部允許)
+        elif pm in PERMISSION_MODES and pm != "default":
             cmd += ["--permission-mode", pm]
         model = safe_model((agent or {}).get("model")) or safe_model(body.get("model"))
         if model:
@@ -1993,6 +2218,265 @@ class Handler(BaseHTTPRequestHandler):
                 "reason": str(pick.get("reason") or ("中繼沒有給出有效的判斷，改用預設 agent" if fallback else ""))}
 
 
+class Job(Handler):
+    """背景執行一則訊息：沿用 Handler.chat() 的執行流程，但事件寫進紀錄而不是某個瀏覽器的連線"""
+
+    def __init__(self, parent, body):   # 刻意不呼叫父類別：這裡沒有連線
+        self.remote, self.client_address, self.local = parent.remote, parent.client_address, parent._is_local()
+        self.body, self.run_id, self.chat_id = body, body["run_id"], body["chat_id"]
+        self.ready, self.finished, self.ending = threading.Event(), threading.Event(), False
+        self.reject = self.log = self.revision = None
+        self.code, self.timeout = None, False
+        self.sessions, self.keys = {}, {}
+        self.fallback = runs.Fallback()
+        self.lock = threading.Lock()
+
+    def _is_local(self):
+        return self.local
+
+    def _json(self, code, obj):         # chat() 在開始之前回報的錯誤
+        if not self.log and not self.reject:
+            self.reject = (code, obj)
+
+    def _sse_start(self):
+        """開始執行：先把使用者訊息寫進對話。版本不同 (其他裝置剛更新過) 就不執行"""
+        body, chat, now = self.body, self.body["chat"], runs.now_ms()
+        info = {k: str(chat.get(k) or "")[:4096] for k in ("mode", "cwd", "gemini", "gpt")}
+        info.update(mode=body.get("mode", "claude"), cwd=info["cwd"] or body.get("cwd") or "")
+        am = {k: v for k, v in (("gemini", info["gemini"]), ("gpt", info["gpt"]), ("models", chat.get("models"))) if v}
+        user = dict(body["user"], role="user")
+        am.update(role="assistant", parts=[], run_id=self.run_id)
+
+        def begin(old):
+            new = dict(info, messages=old["messages"] + [user, am], updated=now)
+            if not old.get("title"):
+                new["title"] = str(chat.get("title") or "")[:MAX_TITLE]
+            return new
+        try:
+            self.revision = change_chat(self.chat_id, body.get("revision"), begin, True)["revision"]
+        except Conflict:
+            self.reject = (409, {"error": "對話已在其他裝置更新", "conflict": True})
+        except (OSError, ValueError) as e:
+            self.reject = (500, {"error": "無法儲存對話: %s" % e})
+        if self.reject:
+            raise ClientGone()
+        self.log = runs.RunLog(run_path(self.run_id), self.chat_id)
+        self.ready.set()
+
+    def _sse(self, obj):
+        if obj.get("type") == "exit":
+            self.code = obj.get("code")
+        with self.lock:
+            self.fallback.feed(obj)
+            self._keep_session(obj)
+        self.log.append(obj)
+
+    def _keep_session(self, obj):
+        """記下 session id，下次才能接續。一有變更就存，伺服器中途結束也不會遺失"""
+        if obj.get("type") == "route":
+            follow = {a["id"] for a in load_agents()["agents"] if a.get("follow")}
+            self.keys = {a["id"]: a["id"] + ("@gpt" if a.get("provider") == "openai" and a["id"] in follow else "")
+                         for a in obj.get("agents") or []}
+        sid = obj["data"].get("session_id") if obj.get("type") == "claude" and isinstance(obj.get("data"), dict) else None
+        key = self.keys.get(obj["agent"], obj["agent"]) if obj.get("agent") else ""
+        if not isinstance(sid, str) or not sid or self.sessions.get(key) == sid:
+            return
+        self.sessions[key] = sid
+        try:
+            change_chat(self.chat_id, ANY, self._session_fields, True, bump=False)
+        except (Conflict, OSError, ValueError):
+            pass
+
+    def _session_fields(self, old):
+        out = {"agentSessions": dict(old.get("agentSessions") or {}, **{k: v for k, v in self.sessions.items() if k})}
+        if "" in self.sessions:
+            out["sessionId"] = self.sessions[""]
+        return out
+
+    def work(self):
+        timer = threading.Timer(MAX_RUN_SECONDS, self._expire)
+        timer.daemon = True
+        timer.start()
+        try:
+            if self.remote:
+                self._remote_cwd()
+            if not self.reject:
+                self.run_chat(self.body)
+        except Exception as e:
+            self.log_message("執行發生錯誤 %r", e)
+            if self.log:
+                self._sse({"type": "stderr", "text": "執行發生錯誤: %s" % (e or e.__class__.__name__)})
+            elif not self.reject:
+                self.reject = (500, {"error": "執行發生錯誤: %s" % e})
+        finally:
+            timer.cancel()
+            self._end()
+
+    def _expire(self):
+        self.timeout = True
+        with RUNS_LOCK:
+            group = RUNS.get(self.run_id)
+        if group:
+            group.kill()
+
+    def _remote_cwd(self):
+        """手機不能指定目錄：舊對話用存好的，新對話用預設目錄"""
+        try:
+            raw = read_chat(self.chat_id)
+            cwd = (json.loads(raw.decode("utf-8")).get("cwd") if raw else "") or CONFIG["cwd"]
+        except (OSError, ValueError) as e:
+            self.reject = (500, {"error": str(e)})
+            return
+        if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            self.reject = (400, {"error": "這個對話的工作目錄不存在，請在電腦上修改"})
+            return
+        self.body["cwd"] = self.body["chat"]["cwd"] = cwd
+
+    def _end(self):
+        self.ending = True
+        if not self.log:
+            self.reject = self.reject or (500, {"error": "沒有開始執行"})
+        else:
+            state = "timeout" if self.timeout else "done" if self.code == 0 else "stopped" if self.code == -1 else "failed"
+            text = self.fallback.text()
+
+            def final(old):
+                msgs = [dict(m, state=state, parts=[{"kind": "text", "text": text}] if text else [])
+                        if isinstance(m, dict) and m.get("run_id") == self.run_id else m for m in old["messages"]]
+                return dict(self._session_fields(old), messages=msgs, updated=runs.now_ms())
+            end = {"state": state}
+            try:
+                end["revision"] = change_chat(self.chat_id, ANY, final, True)["revision"]
+            except (Conflict, OSError, ValueError) as e:
+                self.log.append({"type": "stderr", "text": "對話儲存失敗: %s" % e})
+            saved = self.log.finish(end)
+        with RUNS_LOCK:
+            CHAT_RUNS.pop(self.chat_id, None)
+            if not self.log or saved:   # 寫檔失敗的紀錄留在記憶體，伺服器關閉前都還看得到
+                JOBS.pop(self.run_id, None)
+        self.ready.set()
+        self.finished.set()
+        BUS.touch()
+
+
+# 不需要密碼的靜態檔 (沒有任何個人資料)
+PAGES = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
+         "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+         "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+         "/icon-180.png": ("icon-180.png", "image/png"), "/icon-192.png": ("icon-192.png", "image/png"),
+         "/icon-512.png": ("icon-512.png", "image/png")}
+
+
+class RemoteHandler(Handler):
+    """手機連線：只接受已配對的裝置，而且只開放下面列出的功能，其餘一律拒絕"""
+    remote = True
+    device = None
+    GET = {"/api/config", "/api/chats", "/api/events", "/api/agents", "/api/assistant", "/api/gemini", "/api/openai",
+           "/api/models", "/api/usage"}
+    GET_RE = re.compile(r"/api/chats/[A-Za-z0-9_-]{1,64}|/api/runs/[A-Za-z0-9_-]{1,128}/events|/uploads/[^/\\]+")
+    POST = {"/api/upload", "/api/stop", "/api/runs", "/api/chat"}
+    META_RE = re.compile(r"/api/chats/[A-Za-z0-9_-]{1,64}/meta")
+    CHAT_RE = re.compile(r"/api/chats/[A-Za-z0-9_-]{1,64}")
+
+    def _is_local(self):
+        return False
+
+    def _authorized(self):   # 不接受電腦的主密碼，只看裝置憑證
+        cookies = dict(c.strip().partition("=")[::2] for c in (self.headers.get("Cookie") or "").split(";"))
+        self.device = REMOTE.check(cookies.get(remote.COOKIE))
+        return self.device is not None
+
+    def _json(self, code, obj):
+        if code == 401:
+            obj = dict(obj, pair=True)   # 網頁據此顯示配對畫面
+        super()._json(code, obj)
+
+    def _deny(self):
+        return self._json(403, {"error": "手機不能使用這個功能，請在電腦上操作"})
+
+    def _stream_ok(self):
+        return REMOTE.active(self.device)
+
+    def _limited(self, fn, *args):
+        if not REMOTE.open_stream(self.device):
+            return self._json(429, {"error": "這台裝置開啟的連線太多"})
+        try:
+            fn(*args)
+        finally:
+            REMOTE.close_stream(self.device)
+
+    def run_events(self, rid):
+        self._limited(super().run_events, rid)
+
+    def bus_events(self):
+        self._limited(super().bus_events)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in PAGES or path in self.GET or self.GET_RE.fullmatch(path):
+            return super().do_GET()
+        return self._deny()
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if path == "/api/pair":
+            return self.pair()
+        if not self._authorized():
+            return self._json(401, {"error": "unauthorized"})
+        if path in self.POST or self.META_RE.fullmatch(path):
+            return super().do_POST()
+        return self._deny()
+
+    def _body(self):
+        body = super()._body()
+        path = urlparse(self.path).path
+        if self.META_RE.fullmatch(path):
+            body.pop("cwd", None)
+        if path == "/api/chat" and body.get("mode") != "assistant":
+            raise ValueError("手機的對話請使用 /api/runs")
+        return body
+
+    def do_PUT(self):
+        return self._deny()
+
+    def do_DELETE(self):
+        if self.CHAT_RE.fullmatch(urlparse(self.path).path):
+            return super().do_DELETE()
+        return self._deny()
+
+    def pair(self):
+        try:
+            if not 0 < int(self.headers.get("Content-Length") or 0) <= 1024:   # 還沒驗證身分，不讀大的內容
+                raise ValueError("長度不合法")
+            body = self._body()
+        except ValueError as e:
+            return self._json(400, {"error": "bad request: %s" % e})
+        ua = self.headers.get("User-Agent") or ""
+        name = next((n for n in ("iPhone", "iPad", "Android") if n in ua), "瀏覽器")
+        try:
+            credential = REMOTE.claim(body.get("code"), name)
+        except remote.RemoteError as e:
+            return self._json(403, {"error": str(e)})
+        except OSError as e:
+            return self._json(500, {"error": str(e)})
+        data = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Set-Cookie", "%s=%s; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict" % (remote.COOKIE, credential))
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+REMOTE = remote.Remote(os.path.join(HISTORY, "remote"))
+REMOTE.changed = BUS.touch
+
+
+def remote_start(ip):
+    REMOTE.start(RemoteHandler, ip)
+    CONFIG["hosts"].update(remote.host_names())
+
+
 def main():
     ap = argparse.ArgumentParser(description="Claude GUI web server")
     ap.add_argument("--host", default="127.0.0.1", help="綁定位址 (預設 127.0.0.1 只允許本機)")
@@ -2001,6 +2485,7 @@ def main():
     ap.add_argument("--no-token", action="store_true", help="不使用密碼 (不建議)")
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="允許用這個網域名稱連線 (反向代理或自訂網域時需要，可重複)")
+    ap.add_argument("--lan", metavar="IP", help="啟動時就開啟手機連線 (HTTPS)，IP 是這台電腦的區網位址；沒指定就在網頁上手動開啟")
     ap.add_argument("--open", action="store_true", help="啟動後用瀏覽器開啟網頁")
     ap.add_argument("--cwd", default=os.getcwd(), help="預設工作目錄")
     a = ap.parse_args()
@@ -2024,6 +2509,12 @@ def main():
     if CONFIG["token"]:
         url += "?token=" + quote(CONFIG["token"], safe="")
     print("Claude GUI 啟動: %s" % url)
+    if a.lan:
+        try:
+            remote_start(a.lan)
+            print("手機連線已開啟: %s (在網頁的工具面板配對)" % REMOTE.url)
+        except (remote.RemoteError, OSError) as e:
+            print("!! 無法開啟手機連線: %s" % e)
     if a.open:
         threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
     print("claude 執行檔: %s" % (CLAUDE or "找不到 (只能用 Shell 模式)"))

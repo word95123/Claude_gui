@@ -45,7 +45,7 @@ await p;ok('收起時狀態仍會更新',det.className===''&&det.getAttribute('a
 det.click();ok('點開',lanes().length===1&&det.getAttribute('aria-expanded')==='true');
 ok('回覆分開顯示',document.querySelectorAll('.agsec').length===2);
 ok('預設顯示第一個分頁',active()==='Claude'&&lanes().length===1&&lanes()[0].textContent.includes('沒有使用工具'));
-{let sent;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/chat')sent=JSON.parse(o.body);return of(u,o)};
+{let sent;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/runs')sent=JSON.parse(o.body);return of(u,o)};
  cur().messages[1].parts.push({kind:'text',text:'SUB',ag:'cl',parent:'x'});await go('PAIR 2');window.fetch=of;const h=sent.route_history;
  ok('中繼收得到上一輪各 agent 的回覆',h.length===1&&h[0].user==='PAIR 1'&&h[0].agents.find(a=>a.id==='cl').text==='CLAUDE-REPLY'&&h[0].agents.find(a=>a.id==='gem').text.includes('你好'),JSON.stringify(h));tab('Claude')}
 tab('Gemini');ok('Gemini agent 的底層是 Gemini API',active()==='Gemini'&&lanes().length===1&&lanes()[0].textContent.includes('Gemini API'));
@@ -296,7 +296,7 @@ await W(()=>GEM.configured&&!GPT.problem&&document.activeElement===inp);openPane
 const stt=()=>$('#discussStatus').textContent,tg=$('#discussToggle');
 const who=()=>[...document.querySelectorAll('#discussWho input')].map(x=>x.value+(x.checked?'+':'-')+(x.disabled?'!':'')).join(),pick=v=>document.querySelector(`#discussWho input[value=${v}]`).click();
 ok('預設全部參與',tg.checked&&who()==='gpt+,gemini+'&&stt()==='',who()+stt());
-let sent;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/chat')sent=JSON.parse(o.body);return of(u,o)};
+let sent;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/runs')sent=JSON.parse(o.body);return of(u,o)};
 await go('PAIR 1');ok('送出時帶上開關',JSON.stringify(sent.discuss)==='["gpt","gemini"]');
 const ms=ai=>document.querySelector(`#discussWho select[data-ai=${ai}]`),mv=ai=>[...ms(ai).options].map(o=>o.value).join(),setM=(ai,v)=>{const s=ms(ai);s.focus();s.value=v;s.dispatchEvent(new Event('change',{bubbles:true}))};
 ok('沒選就是預設',JSON.stringify(sent.discuss_models)==='{"gpt":"","gemini":""}',JSON.stringify(sent.discuss_models));
@@ -394,7 +394,44 @@ AS={last:{at:Date.now(),text:'## 重點\n摘要\n## 天氣\n晴'},approved:['Web
 asDenied=['mcp__unknown__write','WebSearch'];asRender();
 ok('摘要分類與授權',$('#asTabs').children.length===2 && document.querySelectorAll('.asdeny button').length===1);
 ok('當天快取',sameDay(AS.last.at, Date.now())&&!sameDay(0, Date.now()));
-""", timeout=15))
+""", timeout=40))
+
+    def test_sync(self):
+        """任務在伺服器執行：切走再回來、其他裝置送出、重新載入都要看到完整內容"""
+        with open(providers.KEY_FILE, "w") as f:
+            f.write(base.GOOD)
+        self.check(run_page(r"""
+await W(()=>GEM.configured&&document.activeElement===inp);
+settings.mode='claude';applySettings();
+// 「其他裝置」：直接呼叫 API 送出，這個分頁只靠通知得知
+const other=(cid,rid,rev,model,text)=>apiJson('/api/runs',{method:'POST',body:JSON.stringify({run_id:rid,chat_id:cid,revision:rev,chat:{title:'手機的對話',gemini:model},user:{text},mode:'claude',model,message:text})});
+const shown=()=>$('#msgs').textContent;
+const r=await other('phone','p1',null,'gemini:slow-flash','從手機送出');
+await W(()=>store.chats.some(c=>c.id==='phone'));
+ok('清單自動出現其他裝置的對話',!!document.querySelector('.ci .run'));
+await openChat(store.chats.find(c=>c.id==='phone'));
+await W(()=>shown().includes('你好'));
+ok('執行到一半就能接著看',running?.runId==='p1'&&!shown().includes('世界')&&$('#send').className==='stop',shown());
+$('#newChat').click();ok('切走後可以在其他對話操作',!running&&$('#send').className==='');
+await openChat(store.chats.find(c=>c.id==='phone'));
+await W(()=>!running&&shown().includes('世界'));
+ok('切回來內容完整、沒有重複',shown().split('你好世界').length===2&&document.querySelectorAll('.m').length===2,shown());
+let c=cur();await W(()=>!cur().running);
+await other('phone','p2',cur().revision,'gemini:gemini-3.8-flash','第二則');
+await W(()=>document.querySelectorAll('.m').length===4&&!running&&shown().split('你好世界').length===3);
+ok('其他裝置更新目前開著的對話',shown().includes('第二則'),shown());
+await W(()=>!document.querySelector('#msgs .typing'));
+{let hold;const of=window.fetch,gate=new Promise(r=>hold=r);window.fetch=async(u,o)=>{if(u==='/api/chats')window.fetch=of;const r=await of(u,o);if(u==='/api/chats'){const j=await r.json();j.chats.find(x=>x.id==='phone').running='p2';await gate;return {ok:true,json:async()=>j}}return r};
+ const slow=refreshList();await refreshList();hold();await slow;ok('較晚回來的舊清單不會蓋掉新的',cur().running==='',cur().running)}
+const html=()=>[...document.querySelectorAll('.m')].map(m=>m.innerHTML).join();
+const before=html();store.chats=[];await refreshList();await openChat(store.chats.find(x=>x.id==='phone'));
+ok('重新載入後畫面相同',html()===before&&!shown().includes('載入執行過程'),JSON.stringify([before.slice(-160),html().slice(-160),cur().running,running&&running.runId,cur().messages.map(m=>[m.full,m.loading,m.live,m.parts?.length])]));
+// 別的裝置搶先送出：用舊版本送出會被擋下，文字放回輸入框
+c=cur();settings.model='gemini:gemini-3.8-flash';applySettings();const rev=c.revision;c.revision=rev-1;
+await go('我的訊息');
+ok('版本衝突時保留輸入的文字',inp.value==='我的訊息'&&document.querySelectorAll('.m').length===4&&cur().revision===rev,inp.value+document.querySelectorAll('.m').length+cur().revision+rev);
+await go('第三則');ok('更新後可以正常送出',document.querySelectorAll('.m').length===6&&shown().split('你好世界').length===4);
+"""))
 
     def test_graph_page(self):
         with open(providers.KEY_FILE, "w") as f:

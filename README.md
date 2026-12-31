@@ -43,6 +43,8 @@
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令
 - **圖片與檔案**：貼上、拖曳或點 📎 上傳（單檔上限 20MB）。圖片會顯示預覽；其他檔案（文件、程式碼、CSV、PDF…）以檔案卡片顯示，Claude 會依檔案類型讀取。Word 檔（`.docx`；`.doc`、`.rtf`、`.odt` 需要本機裝有 Microsoft Word）上傳時會自動轉出一份 `.txt`，讓 Claude 不需額外權限就能讀取內容。Shell 模式下附件路徑在 `$FILES`，圖片另外在 `$IMAGES`
 - **可調整**：權限模式、模型
+- **手機（iPhone）**：在同一個區網用 HTTPS 連進來，可加到主畫面，跟電腦同步對話（見[手機連線](#手機連線iphone)）
+- **背景執行**：任務在伺服器執行，關閉分頁、重新整理或手機鎖定螢幕都不會中斷，重新打開會補回完整過程；不同對話可以同時執行
 - **對話描述（skill）**：在對話列表的 ✎ 寫下這個對話的目的、步驟與格式，之後每則訊息都會附上（CLI 模式與圖形模式有效）
 - **每個對話有自己的工作目錄**：右上角「對話目錄」或對話列表的 ✎ 可以修改，目錄不存在會先詢問是否建立；還沒開始對話時，那一欄是新對話的「預設目錄」
 - **對話紀錄存在伺服器端**（`history/`），換瀏覽器、換裝置都看得到
@@ -93,9 +95,9 @@ flowchart TD
 
 ### 一則訊息的流程
 
-1. 網頁送出 `POST /api/chat`；附件已先經由 `/api/upload` 存到 `uploads/`
-2. `server.py` 啟動對應的行程，用 SSE 送回事件：`start` → `route_start`、`route`（圖形模式）→ `claude` / `output` / `stderr` → `agent_exit`（圖形模式）→ `exit`
-3. 網頁即時顯示，並用 `PUT /api/chats/<id>` 把對話存到 `history/`
+1. 網頁送出 `POST /api/runs`；附件已先經由 `/api/upload` 存到 `uploads/`
+2. `server.py` 把訊息寫進對話，在背景啟動對應的行程後立即回覆。事件依序寫進 `history/runs/<run_id>.jsonl`，網頁從 `/api/runs/<run_id>/events` 讀取：`start` → `route_start`、`route`（圖形模式）→ `claude` / `output` / `stderr` → `agent_exit`（圖形模式）→ `exit`
+3. 網頁即時顯示；斷線後用最後收到的序號補回。結束時由伺服器把結果寫回對話，並經由 `/api/events` 通知其他開著的網頁更新
 4. 按停止時送出 `POST /api/stop`，結束這次執行的所有行程，包含同時執行的其他 agent
 
 ### 設計重點
@@ -130,6 +132,7 @@ python server.py
 | `--token` | 環境變數 `CLAUDE_GUI_TOKEN` | 存取密碼。沒指定就自動產生並存在 `gui_token.txt`（刪掉檔案重啟就會換一組）。開啟網頁時用 `?token=xxx`，瀏覽器會記住 |
 | `--no-token` | 關 | 不使用密碼（不建議） |
 | `--allow-host` | 無 | 允許的網域名稱。只接受用 IP、`localhost`、本機名稱連線，其他網域（反向代理等）要加在這裡 |
+| `--lan` | 關 | 啟動時就開啟手機連線，值是這台電腦的區網 IP；平常在網頁上手動開啟即可 |
 | `--open` | 關 | 啟動後自動開啟瀏覽器（`start.bat` 會帶上） |
 | `--cwd` | 目前目錄 | 預設工作目錄（網頁上也可以改） |
 
@@ -311,11 +314,34 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
   2. 把完整的 `mcp__伺服器__工具` 名稱加入 `server.py` 的 `ASSISTANT_READONLY` 集合，再重啟伺服器
   3. 使用者在 claude.ai 授權連接器，並在助理設定裡逐項同意
 
+## 手機連線（iPhone）
+
+預設關閉，每次重新啟動伺服器後也會回到關閉。電腦與手機要在同一個區網，不需要 Tailscale 或任何雲端服務。
+
+1. 在電腦的網頁打開 🧰 工具 →「📱 手機連線」，選區網 IP 後開啟。第一次會產生這台電腦專用的憑證
+2. 按「下載憑證」，把 `claude-gui-ca.crt` 寄到 iPhone（例如用郵件）打開安裝，再到 **設定 → 一般 → 關於本機 → 憑證信任設定** 開啟信任。只要做一次，之後換 IP 也不用重裝
+3. 按「配對手機」，用 iPhone 相機掃 QR code
+4. 在 Safari 按分享 →「加入主畫面」。從主畫面開啟若又要求配對，再產生一次配對碼輸入即可
+
+連不上時，通常是 Windows 防火牆擋住 TCP 4042，或公司 Wi-Fi 不允許裝置互連。**公司電腦請先確認資安規定**，再決定是否開放防火牆、在手機安裝憑證。
+
+安全設計：
+
+- 只有 HTTPS，埠號 4042，只綁選定的區網 IP；原本的 4041 不變
+- 每支手機有自己的憑證，伺服器只存雜湊，可以逐台撤銷，撤銷後立即斷線。電腦的存取密碼不能用來從手機登入
+- 手機不能用 Shell 模式、`bypassPermissions`、`/plugin` 這類直接執行 CLI 的指令，也不能改目錄、授權、plugin 與助理設定。這些由伺服器限制，沒有開關可以放行
+- 手機可以用 `acceptEdits`，代表 Claude 能修改該對話目錄裡的檔案；手機遺失時請立即撤銷
+- 憑證的簽發範圍限定這台電腦的名稱與私有 IP；私鑰存在 `history/remote/`，請不要外流
+
+限制：ChatGPT 訂閱只能在電腦上使用；沒有推播通知；助理的「今日摘要」仍跟著連線走，整理時鎖定螢幕會中斷；憑證目前只支援在 Windows 上產生。
+
 ## 資料存放位置
 
 | 資料 | 位置 |
 |---|---|
 | GUI 對話紀錄 | `history/<chat_id>.json` |
+| 每則回覆的執行過程 | `history/runs/<run_id>.jsonl` |
+| 手機連線的憑證、私鑰與已配對的裝置 | `history/remote/` |
 | 助理的設定與上次的摘要 | `history/assistant/assistant.json` |
 | 上傳與生成的圖片、檔案 | `uploads/` |
 | Claude 的 session（實際上下文） | `~/.claude/projects/<工作目錄>/<session_id>.jsonl` |
@@ -343,7 +369,11 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
 | GET | `/api/plugins/search?q=名稱` | 搜尋 plugin；`&refresh=1` 先更新 marketplace |
 | GET | `/api/plugins/installed` | 已安裝的 plugin |
 | POST | `/api/plugins/{install,uninstall,enable,disable}` | 管理 plugin；安裝前需要確認指令時會回傳 `needs_consent` |
-| POST | `/api/chat` | 執行一輪對話 / 指令，回傳 SSE 串流 |
+| POST | `/api/runs` | 在背景執行一則訊息，立即回覆 202；同一個 `run_id` 重送不會執行兩次 |
+| GET | `/api/runs/<id>/events?after=N` | 讀取執行過程（SSE）：先補送序號 N 之後的事件，再繼續即時送出 |
+| GET | `/api/events` | 對話或執行狀態有變更時通知（SSE） |
+| GET / POST | `/api/remote` | 手機連線的狀態、開關、配對、撤銷（只限本機） |
+| POST | `/api/chat` | 執行一輪對話 / 指令，直接回傳 SSE 串流，斷線即停止（助理與其他程式使用） |
 | POST | `/api/stop` | 停止執行中的 run |
 | POST | `/api/upload` | 上傳圖片或任何檔案（base64 data URL，上限 20MB） |
 | GET | `/api/chats` | 對話列表 |
@@ -358,7 +388,11 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
 server.py           後端伺服器（API、執行 CLI、中繼分派、對話存檔）
 openai_codex.py     ChatGPT（授權設定、執行 Codex CLI、轉換事件格式）
 providers.py        Gemini 聊天（API key、模型清單、串流）
+runs.py             背景執行的事件紀錄（寫入、補送、壓縮）
+remote.py           手機連線（HTTPS 憑證、配對、裝置管理）
+qr.py               產生配對用的 QR code
 static/index.html   前端介面
+static/             PWA 用的 manifest、service worker 與圖示
 agents.json         圖形模式的 agent 定義
 tools/ai_mcp.py     AI 討論的 MCP server（請 Claude、ChatGPT、Gemini 審查方案）
 tools/gemini.py     呼叫 Gemini（問答、看圖、生圖）

@@ -2,7 +2,15 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f0eee6" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#1f1e1d" media="(prefers-color-scheme:dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Claude GUI">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-192.png">
 <title>Claude GUI</title>
 <style>
 :root{
@@ -376,7 +384,40 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .route{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;background:var(--tool);border:1px dashed var(--accent);border-radius:10px;padding:7px 12px;margin:6px 0}
 .route .ag{font-weight:600;color:var(--accent)}
 .route .why{color:var(--muted);flex-basis:100%}
-@media (max-width:760px){#side{position:fixed;z-index:5;height:100%}#tools,#mcp{position:fixed;right:0;z-index:5;height:100%}}
+/* 手機連線 */
+#phQr{background:#fff;border-radius:10px;padding:6px;margin-top:8px;max-width:220px}
+#phQr svg{display:block;width:100%}
+#phCode{font:600 22px/1.4 ui-monospace,Consolas,monospace;letter-spacing:3px}
+#phFp{word-break:break-all;font-size:11px}
+#phCard ol{margin:6px 0;padding-left:20px;font-size:12px;color:var(--muted);line-height:1.6}
+#conn{padding:5px 14px;font-size:12px;text-align:center;background:var(--tool);color:var(--muted);border-bottom:1px solid var(--border)}
+#conn[hidden],#shade{display:none}
+.ci .run{flex:none;width:8px;height:8px;border-radius:50%;background:#e0a100;animation:glowY 1.2s ease-in-out infinite}
+.remote .pconly{display:none!important}
+.pairing :is(#side,#tools,#mcp,#top,#composer,#graphWrap,#toBottom){display:none!important}
+/* 手機版面：側欄變抽屜、面板全寬、避開瀏海與底部橫條 */
+@media (max-width:760px){
+  html,body{height:100dvh;overflow:hidden}
+  #app{padding-top:env(safe-area-inset-top)}
+  #side{position:fixed;z-index:12;top:0;bottom:0;left:0;width:min(300px,84vw);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);transition:transform .2s;box-shadow:0 0 30px rgba(0,0,0,.3)}
+  #side.hide{display:flex;transform:translateX(-105%);box-shadow:none;visibility:hidden;transition:transform .2s,visibility 0s .2s}
+  #side:not(.hide)~#shade{display:block;position:fixed;inset:0;z-index:11;background:rgba(0,0,0,.45)}
+  #tools,#mcp{position:fixed;right:0;top:0;bottom:0;z-index:12;width:100%;padding-top:calc(12px + env(safe-area-inset-top));padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+  #top{padding:6px 8px;gap:6px}
+  #top .field{flex:none}
+  #top .field select{max-width:150px}
+  #top #cwdField{flex:none;margin-left:0}
+  #top #cwdField input{width:180px}
+  #top #toggleSide{position:sticky;left:-8px;z-index:1;background:var(--bg)}
+  .ib{min-width:38px;min-height:38px}
+  #composer{padding:0 10px calc(8px + env(safe-area-inset-bottom))}
+  #msgs{padding-left:12px;padding-right:12px}
+  .hint{display:none}
+  .hint[style*=color]{display:block}
+  #input,.field select,.field input,.prow input,#metaDlg input,#metaDlg textarea,#asCfg textarea{font-size:16px!important}   /* 小於 16px 時 iOS 點輸入框會自動放大畫面 */
+  .ci{padding:11px 10px}
+}
+@media (hover:none){.ci .x,.ci .e{opacity:1;padding:4px 6px}}
 </style>
 </head>
 <body>
@@ -386,11 +427,12 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     <button id="newChat">＋ 新對話</button>
     <div id="chatList"></div>
   </aside>
+  <div id="shade"></div>
   <main id="main">
     <div id="top">
       <button class="ib" id="toggleSide" title="側欄">☰</button>
       <div class="field"><span class="lb">模式</span>
-        <select id="mode" title="模式" aria-label="模式"><option value="claude">CLI 模式</option><option value="graph">圖形模式 (多 agent)</option><option value="shell">Shell 指令</option></select>
+        <select id="mode" title="模式" aria-label="模式"><option value="claude">CLI 模式</option><option value="graph">圖形模式 (多 agent)</option><option value="shell" class="pconly">Shell 指令</option></select>
       </div>
       <div class="field" id="cliField"><span class="lb">CLI</span>
         <select id="cli" aria-label="CLI" title="選擇要用哪一家的 CLI 執行"></select>
@@ -412,6 +454,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <div id="graphView"><svg id="gEdges"></svg><div id="gNodes"></div><div id="gPaths"></div><div id="gTabs" role="tablist"></div><button id="gDetail" aria-label="底層路徑" aria-controls="gPaths" hidden>i</button></div>
     </div>
     <div id="srvWarn" hidden></div>
+    <div id="conn" role="status" hidden></div>
     <div id="scroll"><div id="msgs"></div></div>
     <div id="toBottom" hidden><button>↓ 回到最新</button></div>
     <div id="composer">
@@ -454,7 +497,23 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <div id="usageLimits"></div>
       <details id="usageMore" hidden><summary>完整內容</summary><pre></pre></details>
     </div>
-    <div class="tcard" id="pluginCard">
+    <div class="tcard pconly" id="phCard">
+      <div class="trow"><span>📱</span><span class="tt">手機連線</span>
+        <label class="sw"><input type="checkbox" id="phOn" aria-label="手機連線"><span></span></label></div>
+      <div class="tdesc">讓同一個區網的手機用 HTTPS 連進來，跟電腦同步對話。預設關閉，重新啟動後也會關閉。手機不能用 Shell、不能用「全部允許」，也不能改設定。</div>
+      <div class="prow"><select id="phIp" aria-label="區網 IP" style="flex:1;min-width:0"></select></div>
+      <div class="tdesc" id="phStatus" aria-live="polite"></div>
+      <div id="phSetup" hidden>
+        <ol><li>第一次使用：<a id="phCa" href="#">下載憑證</a>，寄到 iPhone 打開安裝，再到「設定 → 一般 → 關於本機 → 憑證信任設定」開啟信任。</li>
+          <li>按「配對手機」，用 iPhone 相機掃 QR code。</li>
+          <li>在 Safari 按分享 →「加入主畫面」。從主畫面開啟若又要求配對，再產生一次配對碼輸入即可。</li></ol>
+        <details><summary class="tdesc">憑證指紋 (SHA-256)，安裝時可核對</summary><code id="phFp"></code></details>
+        <button class="pbtn" id="phPair" style="margin-top:6px">配對手機</button>
+        <div id="phPairBox" hidden><div id="phQr"></div><div class="tdesc">或手動輸入配對碼（5 分鐘內有效，只能用一次）</div><div id="phCode"></div></div>
+      </div>
+      <div id="phDevices"></div>
+    </div>
+    <div class="tcard pconly" id="pluginCard">
       <div class="trow"><span>🧩</span><span class="tt">Plugin</span>
         <button class="ptab on" data-tab="search">搜尋</button><button class="ptab" data-tab="installed">已安裝</button></div>
       <div class="tdesc">輸入名稱搜尋 marketplace，再按「安裝」，效果等同 <code>/plugin install 名稱@marketplace</code></div>
@@ -477,7 +536,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <div id="discussWho" role="group" aria-label="參與討論的 AI"></div>
       <div class="tdesc" id="discussStatus" aria-live="polite"></div>
     </div>
-    <div class="tcard" id="gptCard">
+    <div class="tcard pconly" id="gptCard">
       <div class="trow"><span>🤖</span><span class="tt">ChatGPT</span>
         <button class="ib" id="gptRefresh" title="重新檢查" style="font-size:14px;padding:2px 6px">⟳</button></div>
       <div class="tdesc">透過官方 Codex CLI 在「對話目錄」執行，讀檔、改檔依照上方的「權限」。這是這台電腦的本機設定；訊息與讀到的檔案會送到 OpenAI。</div>
@@ -493,7 +552,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
       <button class="pbtn" id="gptLogin" style="margin-top:6px" hidden>登入 ChatGPT</button>
       <div class="tdesc" id="gptStatus" aria-live="polite"></div>
     </div>
-    <div class="tcard" id="gemCard">
+    <div class="tcard pconly" id="gemCard">
       <div class="trow"><span>🔑</span><span class="tt">Gemini</span></div>
       <div class="tdesc">用於 AI 討論與圖形模式的 Gemini agent，不能改檔或執行指令。到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 登入 Google 帳號取得 API key，貼在下面。訊息與附件會送到 Google，請勿傳送機密資料。</div>
       <form id="gemForm" class="prow">
@@ -510,7 +569,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 <dialog id="asDlg">
   <header><span>🛎️</span><b>助理</b><span class="meta" id="asAt"></span>
     <button class="pbtn" id="asRun">重新整理</button>
-    <button class="ib" id="asEdit" title="設定想知道的資訊">⚙</button>
+    <button class="ib pconly" id="asEdit" title="設定想知道的資訊">⚙</button>
     <button class="ib" id="asClose" title="關閉">✕</button></header>
   <div id="asTabs" role="tablist" hidden></div>
   <div id="asBody" class="as"></div>
@@ -527,7 +586,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
   <form method="dialog">
     <h3>對話設定</h3>
     <label>名稱<input id="metaTitle" maxlength="100" placeholder="例如：週報產生器" autocomplete="off"></label>
-    <label>工作目錄<input id="metaCwd" spellcheck="false" autocomplete="off"></label>
+    <label class="pconly">工作目錄<input id="metaCwd" spellcheck="false" autocomplete="off"></label>
     <label>描述（這個對話的 skill）
       <textarea id="metaDesc" maxlength="20000" placeholder="例如：&#10;你負責把我貼上的工作紀錄整理成週報。&#10;1. 依專案分類&#10;2. 每項寫完成事項、進度、風險&#10;3. 最後列出下週計畫&#10;輸出用繁體中文、Markdown 表格。"></textarea>
     </label>
@@ -553,7 +612,8 @@ const withTok = u => TOKEN ? u + (u.includes('?')?'&':'?') + 'token=' + encodeUR
 let store = {chats: [], current: localStorage.getItem('cg_current')};
 let settings = JSON.parse(localStorage.getItem('cg_settings') || '{}');
 let pending = [];          // {id, preview, name, url, uploading}
-let running = null;        // {runId, ctrl, chatId}
+let running = null;        // 目前畫面上的對話正在執行的任務 {runId, ctrl, chatId, am}；其他對話的任務在伺服器背景執行 (c.running)
+let REMOTE = false;        // true = 從手機連線進來，能做的事由伺服器限制
 const saveSettings = () => localStorage.setItem('cg_settings', JSON.stringify(settings));
 const cur = () => store.chats.find(c => c.id === store.current);
 // 每個對話有自己的工作目錄 (c.cwd)；settings.cwd 是新對話的預設值，舊對話沒有設定時也用它
@@ -563,13 +623,14 @@ function setCurrent(id){
   store.current = id;
   id ? localStorage.setItem('cg_current', id) : localStorage.removeItem('cg_current');
 }
-const noEl = (k, v) => k === '_el' ? undefined : v;   // DOM 參照不存檔
+const NOT_SAVED = new Set(['_el', 'ready', 'loading', 'newest', 'running', 'full']);   // DOM 參照與畫面狀態不存檔
+const noEl = (k, v) => NOT_SAVED.has(k) ? undefined : v;
 
 // ---------- 伺服器端對話紀錄 ----------
 async function apiJson(url, opt = {}){
   const r = await fetch(url, {headers: H, ...opt});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || ('HTTP ' + r.status)), {status:r.status});
+  if (!r.ok) throw Object.assign(new Error(j.error || ('HTTP ' + r.status)), {status:r.status, info:j});
   return j;
 }
 function saveWarn(msg){
@@ -617,9 +678,52 @@ async function saveChat(c){
 }
 async function loadChat(c){
   if (c.messages) return c;
-  Object.assign(c, await apiJson('/api/chats/' + c.id));
-  if (!Array.isArray(c.messages)) c.messages = [];
+  // 開啟對話與同步可能同時要求載入：共用同一次
+  c.loading = c.loading || (async () => {
+    let data;
+    do { data = await apiJson('/api/chats/' + c.id); } while (data.revision < c.newest);   // 讀取途中又有新內容
+    Object.assign(c, data);
+    if (!Array.isArray(c.messages)) c.messages = [];
+    c.ready = replayChat(c);
+  })().finally(() => { c.loading = null; });
+  await c.loading;
   return c;
+}
+// 執行過程存在伺服器的紀錄檔：從最新的開始逐一重播 (最多同時 3 個)；讀不到就保留對話檔裡的純文字回覆
+const missing = (c, m) => m.run_id && !m.full && !m.loading && !m.live && m.run_id !== c.running;   // full = 已有完整過程
+async function replayChat(c){
+  const todo = c.messages.filter(m => missing(c, m)).reverse();
+  if (!todo.length) return;
+  for (const m of todo) m.loading = true;
+  await agentsReady;
+  const work = async () => {
+    for (let m; m = todo.shift();){
+      const v = {...m, parts: []}, view = {mode: c.mode, agentSessions: {}};
+      let st = newState(true), end = null;
+      try {
+        const res = await fetch('/api/runs/' + m.run_id + '/events?after=0', {headers: H});
+        if (res.status === 404) m.full = true;   // 紀錄已不存在，不用再試
+        if (!res.ok) throw 0;
+        await readEvents(res, d => {
+          if (d.reset){ v.parts.length = 0; st = newState(true); }
+          else if (d.ev?.type === 'run_end') end = d.ev;
+          else if (d.ev) handle(d.ev, view, v, st);
+        }, () => {});
+        if (end){ endRun(v, end); m.parts = v.parts; m.full = true; }   // 沒讀完 (斷線) 就留到下次同步再補
+      } catch(e){}
+      delete m.loading;
+      if (m._el?.isConnected){ const el = msgEl(m); m._el.replaceWith(el); m._el = el; scrollDown(); }
+    }
+  };
+  await Promise.all([work(), work(), work()]);
+}
+const newState = replay => ({textByMsg: {}, deltaMsgs: new Set(), curText: null, tools: {}, term: null, replay});
+// 任務結束：把還沒收到結果的部分收尾
+function endRun(am, end){
+  am.live = false;
+  for (const p of am.parts) for (const a of p.agents || []) if (a.state === 'running') a.state = 'stopped';
+  if (end.state === 'interrupted') am.parts.push({kind:'error', text:'執行中斷：伺服器在完成前關閉或重新啟動了，以上是中斷前的內容'});
+  if (end.state === 'timeout') am.parts.push({kind:'error', text:'執行超過 6 小時，已自動停止'});
 }
 async function deleteChat(c){
   try { await mutateChat(c, 'DELETE'); }
@@ -628,17 +732,25 @@ async function deleteChat(c){
   return true;
 }
 // 從伺服器更新列表；已載入且沒有更新的對話保留記憶體中的物件 (避免打斷執行中的對話)
+let listAsked = 0, listShown = 0;
 async function refreshList(){
-  const {chats} = await apiJson('/api/chats');
+  const n = ++listAsked, {chats} = await apiJson('/api/chats');
+  if (n < listShown) return;   // 較晚送出的已經先回來，這份是舊的
+  listShown = n;
   const old = new Map(store.chats.map(c => [c.id, c]));
   store.chats = chats.map(m => {
     const o = old.get(m.id);
     if (!o) return m;
-    if (o.messages && (running?.chatId === o.id || saveQueue.has(o.id) || o.revision === m.revision)) return o;
-    return m;   // 其他裝置更新過 → 換成未載入的版本，點開時重新讀取
+    o.running = m.running; o.newest = m.revision;
+    if (o.messages && (running?.chatId === o.id || posting === o.id || saveQueue.has(o.id) || o.revision >= m.revision)){   // 較大 = 這份清單是任務結束前讀到的
+      if (running?.chatId === o.id && !saveQueue.has(o.id)) for (const k of ['revision', 'title', 'description', 'updated']) o[k] = m[k];
+      return o;
+    }
+    o.messages = o.ready = undefined;   // 其他裝置更新過 → 點開時重新讀取。沿用同一個物件，正在使用它的程式才不會拿到舊的
+    return Object.assign(o, m);
   });
   // 本機新建但還沒存到伺服器的對話 (例如正在執行中) 也要留著
-  for (const o of old.values()) if (!store.chats.some(c => c.id === o.id) && o.messages && (running?.chatId === o.id || saveQueue.has(o.id))) store.chats.unshift(o);
+  for (const o of old.values()) if (!store.chats.some(c => c.id === o.id) && o.messages && (o.revision == null || saveQueue.has(o.id))) store.chats.unshift(o);
 }
 // 舊版存在 localStorage 的對話 → 搬到伺服器
 async function migrateLocal(){
@@ -833,7 +945,7 @@ function msgEl(m){
     const files = (m.files||[]).map(f => `<a class="fchip" href="${esc(withTok(f.url))}" download="${esc(f.name)}" title="${esc(f.name)}">📄<span>${esc(f.name)}</span></a>`).join('');
     d.innerHTML = `<div class="wrap">${m.to?`<div class="to">→ ${esc(m.to)}</div>`:''}${imgs?`<div class="imgs">${imgs}</div>`:''}${files?`<div class="files">${files}</div>`:''}${m.text?`<div class="bub ${m.shell?'shellcmd':''}">${m.shell?'$ ':''}${esc(m.text)}</div>`:''}</div>`;
   } else {
-    d.innerHTML = `<div class="as">${renderParts(m)}</div>`;
+    d.innerHTML = `<div class="as">${renderParts(m)}</div>` + (m.loading ? '<div class="tdesc">載入執行過程…</div>' : '');
   }
   return d;
 }
@@ -934,12 +1046,12 @@ function renderList(){
   store.chats.forEach(c => {
     const d = document.createElement('div');
     d.className = 'ci' + (c.id === store.current ? ' on' : '');
-    d.innerHTML = `${c.description?'<span class="sk" title="這個對話有設定 skill">⚡</span>':''}<span class="t">${esc(c.title||'新對話')}</span>${c.mode==='shell'?'<span class="b">sh</span>':c.mode==='graph'?'<span class="b">🕸</span>':''}<button class="e" title="修改名稱、目錄與描述">✎</button><button class="x" title="刪除">✕</button>`;
+    d.innerHTML = `${c.description?'<span class="sk" title="這個對話有設定 skill">⚡</span>':''}<span class="t">${esc(c.title||'新對話')}</span>${c.running || running?.chatId === c.id ? '<span class="run" title="執行中"></span>' : ''}${c.mode==='shell'?'<span class="b">sh</span>':c.mode==='graph'?'<span class="b">🕸</span>':''}<button class="e" title="修改名稱、目錄與描述">✎</button><button class="x" title="刪除">✕</button>`;
     d.title = '📁 ' + chatCwd(c) + (c.description ? '\n\n' + c.description.slice(0, 300) : '');
     d.onclick = async e => {
       if (e.target.classList.contains('e')){ editChatMeta(c); return; }
       if (e.target.classList.contains('x')){
-        if (running?.chatId === c.id){ alert('這個對話正在執行中，請先停止'); return; }
+        if (c.running || running?.chatId === c.id){ alert('這個對話正在執行中，請先停止'); return; }
         if (!confirm(`刪除對話「${c.title || '新對話'}」？`)) return;
         if (!(await deleteChat(c))) return;
         if (store.current === c.id){ setCurrent(null); resetExtTarget(); }
@@ -1283,6 +1395,7 @@ function routeHistory(c){
 // ---------- 圖形模式 ----------
 // 最上面選主要 agent (Claude / GPT)，中繼負責分派，各 agent 在下；點 agent 可直接對它說話，執行時節點與連線會動態顯示狀態
 let AGENTS = {router: {name: '中繼'}, agents: []};
+let agentsLoaded; const agentsReady = new Promise(r => agentsLoaded = r);   // 重播紀錄前要先知道有哪些 agent
 // G.router: idle | thinking | done
 // G.agents[id]: idle | thinking | tool | replying | done | failed | dim     G.edges[id]: dispatch | done | failed | dim
 const G = {router: 'idle', agents: {}, stat: {}, edges: {}, routedTo: []};
@@ -1741,7 +1854,7 @@ function graphAgentDone(run, route){
   updateGraph();
 }
 // 執行中更新某個 agent 的狀態 (只在畫面顯示的就是執行中的對話時)
-function gSet(id, state, stat){
+function setAgent(id, state, stat){
   if (!running || running.chatId !== store.current) return;
   if (G.agents[id] === state && (G.stat[id] || '') === (stat || '')) return;
   G.agents[id] = state; G.stat[id] = stat || '';
@@ -1782,16 +1895,21 @@ function applyChatMode(){
   saveSettings(); applySettings();
 }
 async function openChat(c){
-  setCurrent(c.id); applyChatMode(); resetExtTarget(); renderChat();
-  if (c.messages) return;
-  try { await loadChat(c); if (store.current === c.id) applyChatMode(); }
-  catch(e){ alert('載入對話失敗: ' + e.message); setCurrent(null); }
-  if (store.current === c.id || !store.current){ resetExtTarget(); renderChat(); }
+  detach(); setCurrent(c.id); applyChatMode(); resetExtTarget(); renderChat(); updateSend();
+  if (isPhone()) $('#side').classList.add('hide');
+  if (!c.messages){
+    try { await loadChat(c); if (store.current === c.id) applyChatMode(); }
+    catch(e){ alert('載入對話失敗: ' + e.message); if (store.current === c.id) setCurrent(null); }
+    if (store.current === c.id || !store.current){ resetExtTarget(); renderChat(); }
+  }
+  resume(c);
+  if (c.ready){ await c.ready; c.ready = null; if (store.current === c.id){ resetExtTarget(); graphFromChat(); } }
 }
+const isPhone = () => matchMedia('(max-width:760px)').matches;
 $('#mode').onchange = () => { settings.mode = $('#mode').value; saveSettings(); applySettings(); };
 $('#cli').onchange = e => pickCli(e.target.value);
 $('#modeChip').onclick = () => {   // claude → graph → shell → claude
-  settings.mode = {claude: 'graph', graph: 'shell', shell: 'claude'}[settings.mode || 'claude'] || 'claude';
+  settings.mode = {claude: 'graph', graph: REMOTE ? 'claude' : 'shell', shell: 'claude'}[settings.mode || 'claude'] || 'claude';
   saveSettings(); applySettings();
 };
 $('#gNodes').addEventListener('click', e => { const n = e.target.closest('.gnode'), l = e.target.closest('.glead');
@@ -1845,7 +1963,9 @@ $('#cwd').onchange = () => {
 };
 $('#cwd').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('#toggleSide').onclick = () => $('#side').classList.toggle('hide');
-$('#newChat').onclick = () => { setCurrent(null); resetExtTarget(); applySettings(); renderChat(); $('#input').focus(); };
+$('#shade').onclick = () => $('#side').classList.add('hide');
+if (isPhone()){ $('#side').classList.add('hide'); settings.toolsOpen = settings.mcpOpen = false; }
+$('#newChat').onclick = () => { detach(); updateSend(); if (isPhone()) $('#side').classList.add('hide'); setCurrent(null); resetExtTarget(); applySettings(); renderChat(); $('#input').focus(); };
 
 // ---------- 附件 (圖片與一般檔案) ----------
 const MAX_FILE_MB = 20;   // 與 server.py 的 MAX_UPLOAD 相同
@@ -1901,23 +2021,122 @@ const inp = $('#input');
 const autosize = () => { inp.style.height = 'auto'; inp.style.height = inp.scrollHeight + 'px'; };
 inp.addEventListener('input', () => { autosize(); updateSend(); });
 inp.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); if (!running) send(); }
+  // 手機鍵盤沒有 Shift+Enter，Enter 固定換行，用按鈕送出
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !(isPhone() && matchMedia('(pointer:coarse)').matches)){ e.preventDefault(); if (!running) send(); }
 });
 function updateSend(){
   const b = $('#send');
   if (running){ b.textContent = '■'; b.className = 'stop'; b.disabled = false; b.title = '停止'; return; }
   b.textContent = '↑'; b.className = ''; b.title = '送出 (Enter)';
-  b.disabled = pending.some(p => p.uploading) || (!inp.value.trim() && !pending.length);
+  b.disabled = sending || pending.some(p => p.uploading) || (!inp.value.trim() && !pending.length);
 }
 $('#send').onclick = () => running ? stop() : send();
 
 async function stop(){
   const r = running; if (!r) return;
-  await fetch('/api/stop', {method:'POST', headers:H, body: JSON.stringify({run_id: r.runId})}).catch(()=>{});
-  setTimeout(() => { if (running === r) r.ctrl.abort(); }, 1000);   // 通常伺服器會自己送完結束事件，沒有才強制中斷
+  try {
+    const j = await apiJson('/api/stop', {method:'POST', body: JSON.stringify({run_id: r.runId})});
+    if (!j.ok && running === r && r.ctrl) r.ctrl.abort();   // 伺服器上已經結束：重新連線取得結果
+  } catch(e){ saveWarn('停止失敗: ' + e.message); }
 }
 
-// 讀取 /api/chat 的 SSE：每個事件呼叫 onEvent，每收到一段資料後呼叫 onChunk
+// ---------- 觀看伺服器上的任務 ----------
+// 任務在伺服器執行，這裡只負責顯示。斷線後用最後收到的序號補回，任務不受影響
+const pause = ms => new Promise(r => setTimeout(r, ms));
+let wake = [];             // 頁面回到前景或恢復網路時，叫醒等待重新連線的迴圈
+const waitWake = ms => new Promise(r => { wake.push(r); if (ms) setTimeout(r, ms); });
+let hiddenLong = false;    // 頁面在背景一段時間：關閉連線 (每個網站同時只能有 6 條)，回來再補
+const streams = new Set(); // 開著的連線 {ctrl, last}
+function connWarn(msg){ $('#conn').textContent = msg || ''; $('#conn').hidden = !msg; }
+function detach(){ const r = running; running = null; if (r){ r.gone = true; r.ctrl?.abort(); } }
+// 開一條 SSE，中斷就重連；onData 回傳 true = 完成。over()：不需要再連
+async function keepReading(url, onData, onChunk, over, track){
+  let wait = 500;
+  while (!over()){
+    if (hiddenLong){ await waitWake(); continue; }
+    const s = {ctrl: new AbortController(), last: Date.now()}; let done = false;
+    track?.(s.ctrl); streams.add(s);
+    try {
+      const res = await fetch(url(), {headers: H, signal: s.ctrl.signal});
+      if (res.status === 401){ askToken(); return false; }
+      if (res.status === 404) return false;
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      await readEvents(res, d => { if (!over() && onData(d)) done = true; }, () => { s.last = Date.now(); wait = 500; connWarn(null); onChunk?.(); });
+    } catch(e){} finally { streams.delete(s); }
+    if (done) return true;
+    if (over() || hiddenLong) continue;
+    if (wait > 500) connWarn('連線中斷，正在重新連線…（電腦上的任務不受影響）');
+    await waitWake(wait); wait = Math.min(wait * 2, 10000);
+  }
+  return false;
+}
+setInterval(() => { for (const s of streams) if (Date.now() - s.last > 35000) s.ctrl.abort(); }, 5000);   // 兩次心跳都沒收到 = 斷線
+let hideTimer = 0;
+function awake(){
+  clearTimeout(hideTimer); hiddenLong = false;
+  for (const s of streams) if (Date.now() - s.last > 16000) s.ctrl.abort();   // 手機休眠後連線常已失效但沒有通知
+  const w = wake; wake = []; w.forEach(f => f());
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return awake();
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => { hiddenLong = true; for (const s of streams) s.ctrl.abort(); }, 10000);
+});
+window.addEventListener('pageshow', awake); window.addEventListener('online', awake);
+
+async function attach(c, am, runId){
+  const r = running = {runId, chatId: c.id, ctrl: null, am, seq: 0};
+  am.live = true; updateSend(); renderList();
+  let st = newState(true), end = null;
+  const over = () => r.gone || running !== r;
+  const found = await keepReading(() => `/api/runs/${runId}/events?after=${r.seq}`, d => {
+    if (d.reset){ r.seq = 0; am.parts.length = 0; st = newState(true); return; }
+    if (d.live){ if (st.replay){ st.replay = false; if (store.current === c.id) graphFromChat(); } return; }
+    if (!(d.seq > r.seq)) return;   // 重新連線時重複收到的
+    r.seq = d.seq;
+    if (d.ev.type === 'run_end'){ end = d.ev; return true; }
+    handle(d.ev, c, am, st);
+  }, () => updateMsg(am), over, ctrl => r.ctrl = ctrl);
+  if (over()){ if (running?.am !== am) am.live = false; return; }   // 切到別的對話；回來時 resume() 會重新接上
+  running = null; c.running = ''; am.full = !!end;
+  endRun(am, end || {state: found ? 'done' : 'interrupted'});
+  if (end?.revision) c.revision = end.revision;
+  updateSend(); updateMsg(am); renderList(); applySettings();
+  if (settings.toolsOpen && !am.gemini && !am.gpt) loadUsage(true);   // 跑完一次就更新用量
+  if (store.current === c.id) graphFromChat();
+}
+// 打開的對話正在執行 (這台或其他裝置送出的) → 接著看
+function resume(c){
+  if (c?.messages && c.messages.some(m => missing(c, m))) c.ready = Promise.all([c.ready, replayChat(c)]);   // 載入當時還在執行、現在已結束的
+  if (!c?.messages || !c.running || running || sending || store.current !== c.id) return;
+  const am = c.messages.find(m => m.run_id === c.running);
+  if (!am) return;
+  am.parts = []; delete am.loading; delete am.full;
+  attach(c, am, c.running);
+}
+let syncing = null, syncAgain = false;
+function syncAll(){   // 其他裝置有變更：更新清單，必要時重新讀取目前的對話
+  if (syncing){ syncAgain = true; return syncing; }
+  return syncing = (async () => {
+    do {
+      syncAgain = false;
+      const before = cur();
+      try { await refreshList(); } catch(e){ continue; }
+      const c = cur();
+      if (!c){ if (store.current) setCurrent(null); if (before) renderChat(); else renderList(); continue; }
+      if (!c.messages){
+        if (running?.chatId === c.id) detach();
+        try { await loadChat(c); } catch(e){ continue; }
+        if (cur() === c){ applyChatMode(); renderChat(); updateSend(); }
+        c.ready?.then(() => { if (cur() === c && !running) graphFromChat(); });
+      } else renderList();
+      resume(c);
+    } while (syncAgain);
+  })().catch(() => {}).finally(() => { syncing = null; });
+}
+const watchChanges = () => keepReading(() => '/api/events', d => { if (d.type === 'changed') syncAll(); }, null, () => false);
+
+// 讀取 SSE：每個事件呼叫 onEvent，每收到一段資料後呼叫 onChunk
 async function readEvents(res, onEvent, onChunk){
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
   while (true){
@@ -1932,8 +2151,18 @@ async function readEvents(res, onEvent, onChunk){
     onChunk();
   }
 }
+let sending = false;       // 正在送出 (伺服器還沒確認收到)
+let posting = '';          // 正在送出的對話 id：畫面上的內容比伺服器清單新，同步時不能換掉
 async function send(){
-  if (cwdChange && !(await cwdChange) || running) return;   // 目錄沒改成功就先不要執行
+  if (sending || running) return;
+  sending = true; updateSend();
+  let after = null;
+  try { after = await submit(); } finally { sending = false; posting = ''; updateSend(); }
+  if (after) await after();
+}
+// 送出一則訊息；成功時回傳一個函式，用來觀看執行過程
+async function submit(){
+  if (cwdChange && !(await cwdChange)) return;   // 目錄沒改成功就先不要執行
   const text = inp.value.trim();
   const imgs = pending.filter(p => !p.uploading && p.file);
   if (!text && !imgs.length) return;
@@ -1943,6 +2172,8 @@ async function send(){
   if (c && !c.messages){
     try { await loadChat(c); } catch(e){ alert('載入對話失敗: ' + e.message); return; }
   }
+  if (c?.ready) await c.ready;   // 之前的內容要完整，才能附給 Gemini 與中繼當歷史
+  if (c?.running){ await syncAll(); if (c.running) return; }   // 可能剛結束、清單還沒更新；真的在執行就接著看，文字留在輸入框
   const model = curModel(), gem = isGem(model), gpt = mode === 'claude' && isGpt(model);
   // 換模式，或在 Claude、ChatGPT、Gemini 之間切換 (彼此沒有對方的記憶) → 開新對話
   if (!c || (c.messages.length && ((c.mode && c.mode !== mode) || (mode === 'claude' && chatFam(c) !== famOf(model))))){
@@ -1960,43 +2191,50 @@ async function send(){
               files: imgs.filter(i => !i.isImg).map(i => ({name: i.name, url: i.url})), shell: mode === 'shell'};
   const ta = mode === 'graph' ? agentById(gTarget()) : null;
   if (ta) um.to = (ta.icon ? ta.icon + ' ' : '') + ta.name;   // 直接問某個 agent
-  const am = {role:'assistant', parts: [], live: true, gemini: gem || undefined, gpt: gpt || undefined};
-  c.messages.push(um, am);
+  const models = mode === 'graph' ? Object.fromEntries((AGENTS.agents || []).map(a => [a.id, agentModel(a)])) : undefined;   // 執行當時的模型，之後重播時顯示
+  const am = {role:'assistant', parts: [], live: true, gemini: gem || undefined, gpt: gpt || undefined, models};
+  c.messages.push(um, am); c.updated = Date.now();
+  const files = pending;
   inp.value = ''; autosize(); pending = []; renderPending();
-  saveChat(c); renderChat();
+  renderChat();
 
-  const runId = uid() + uid();
-  const ctrl = new AbortController();
-  running = {runId, ctrl, chatId: c.id}; updateSend();
-  const st = {textByMsg: {}, deltaMsgs: new Set(), curText: null, tools: {}, term: null};
-  try {
-    const res = await fetch('/api/chat', {method:'POST', headers:H, signal: ctrl.signal, body: JSON.stringify({
-      run_id: runId, mode, message: text, files: imgs.map(i => i.file),
-      session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
-      agent_history: histories, route_history: routeHist, discuss: mode === 'graph' && settings.discuss !== false && discussWho().filter(w => w.on).map(w => w.id),
-      discuss_models: mode === 'graph' ? Object.fromEntries(discussWho().filter(w => w.on && !w.problem).map(w => [w.id, reviewModel(w.id)])) : undefined,
-      skill: c.description || '', skill_title: c.title || '',
-      permission_mode: (pmIsGpt() ? settings.pmGpt : settings.pm) || 'default',
-      permissions: {claude: settings.pm || 'default', gpt: settings.pmGpt || 'default'}, model, history, cwd: c.cwd || ''
-    })});
-    if (!res.ok || !res.body){
-      const j = await res.json().catch(() => ({error: res.statusText}));
-      throw new Error(j.error || ('HTTP ' + res.status));
+  const runId = am.run_id = uid() + uid();
+  posting = c.id;
+  const payload = JSON.stringify({
+    run_id: runId, chat_id: c.id, revision: c.revision, chat: {title: c.title, cwd: c.cwd, gemini: c.gemini, gpt: c.gpt, models}, user: um,
+    mode, message: text, files: imgs.map(i => i.file),
+    session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
+    agent_history: histories, route_history: routeHist, discuss: mode === 'graph' && settings.discuss !== false && discussWho().filter(w => w.on).map(w => w.id),
+    discuss_models: mode === 'graph' ? Object.fromEntries(discussWho().filter(w => w.on && !w.problem).map(w => [w.id, reviewModel(w.id)])) : undefined,
+    skill: c.description || '', skill_title: c.title || '',
+    permission_mode: (pmIsGpt() ? settings.pmGpt : settings.pm) || 'default',
+    permissions: {claude: settings.pm || 'default', gpt: settings.pmGpt || 'default'}, model, history, cwd: c.cwd || ''
+  });
+  for (let i = 0;; i++){
+    try {
+      const res = await apiJson('/api/runs', {method: 'POST', body: payload});
+      if (res.revision) c.revision = res.revision;
+      c.running = runId;
+      return () => store.current === c.id ? attach(c, am, runId) : null;
+    } catch(e){
+      if (!e.status && i < 5){ connWarn('連線中斷，正在重新送出…'); await waitWake(1000 * (i + 1)); continue; }   // 沒收到回覆：同一個 run_id 重送不會執行兩次
+      connWarn(null);
+      am.live = false; delete am.run_id;
+      if (e.status === 409){   // 其他裝置剛更新過：放回輸入框，載入最新內容後讓使用者決定
+        c.messages.splice(-2); inp.value = text; pending = files; renderPending(); autosize();
+        if (c.revision != null) c.messages = null;
+        saveWarn(e.message + '，已載入最新內容，請確認後再送出');
+        return () => syncAll();
+      }
+      am.parts.push({kind:'error', text: String(e.message || e)});
+      updateMsg(am); renderList(); applySettings();
+      return;
     }
-    await readEvents(res, ev => handle(ev, c, am, st), () => updateMsg(am));
-  } catch(e){
-    if (e.name === 'AbortError'){ if (!st.stopped) am.parts.push({kind:'meta', text:'⏹ 已停止'}); }
-    else am.parts.push({kind:'error', text: String(e.message || e)});
   }
-  am.live = false; running = null; updateSend();
-  for (const p of am.parts) for (const a of p.agents || []) if (a.state === 'running') a.state = 'stopped';   // 停止或斷線，沒收到結束事件
-  if (settings.toolsOpen && !gem && !gpt) loadUsage(true);   // 跑完一次就更新用量
-  updateMsg(am);   // 只更新這則回應；整頁重畫會打斷正在往上看的人
-  await saveChat(c); renderList(); applySettings();
-  graphFromChat();
 }
-
 function handle(ev, c, am, st){
+  const shown = !st.replay && running?.chatId === store.current;   // 要不要同步更新關係圖
+  const gSet = (...a) => { if (!st.replay) setAgent(...a); };
   if (ev.type === 'output'){
     if (!st.term){ st.term = {kind:'term', text:''}; am.parts.push(st.term); }
     st.term.text += ev.text; return;
@@ -2013,13 +2251,13 @@ function handle(ev, c, am, st){
   if (ev.type === 'agent_exit'){
     s.run.state = ev.code === 0 && !s.failed ? 'done' : ev.code === -1 ? 'stopped' : 'failed';
     if (s.run.state === 'failed' && !am.parts.some(p => p.ag === s.run.id && p.kind === 'error')) push({kind:'error', text:`結束代碼 ${ev.code}`});
-    if (running?.chatId === store.current) graphAgentDone(s.run, st.route);
+    if (shown) graphAgentDone(s.run, st.route);
     return;
   }
   if (ev.type === 'exit'){
     if (ev.code === -1){ am.parts.push({kind:'meta', text:'⏹ 已停止'}); st.stopped = true; }
     if (c.mode === 'graph'){
-      if (running?.chatId === store.current && G.router === 'thinking'){ G.router = 'idle'; updateGraph(); }
+      if (shown && G.router === 'thinking'){ G.router = 'idle'; updateGraph(); }
       return;
     }
     if (c.mode === 'shell') am.parts.push({kind:'meta', text: `exit code ${ev.code}`});
@@ -2029,22 +2267,22 @@ function handle(ev, c, am, st){
   if (ev.type === 'route_start'){   // 圖形模式：主要 agent 開始判斷
     st.route = {kind: 'route', router: ev.router};
     am.parts.push(st.route);
-    if (running?.chatId === store.current){ gReset(); G.router = 'thinking'; updateGraph(); }
+    if (shown){ gReset(); G.router = 'thinking'; updateGraph(); }
     return;
   }
   if (ev.type === 'route' && ev.failed){   // 主要 agent 本身執行失敗 (錯誤內容接著由 stderr 送來)
     Object.assign(st.route || (st.route = am.parts[am.parts.push({kind: 'route'}) - 1]), {failed: true});
-    if (running?.chatId === store.current){ gReset(); updateGraph(); }
+    if (shown){ gReset(); updateGraph(); }
     return;
   }
   if (ev.type === 'route'){         // 主要 agent 選好了 (或使用者直接指定)，可能不只一個
     st.route = st.route || am.parts[am.parts.push({kind: 'route'}) - 1];
-    const runs = ev.agents.map(a => ({...a, state: 'running', model: agentById(a.id) ? agentModel(agentById(a.id)) : ''}));
+    const runs = ev.agents.map(a => ({...a, state: 'running', model: am.models?.[a.id] ?? (agentById(a.id) ? agentModel(agentById(a.id)) : '')}));
     Object.assign(st.route, {agents: runs, agent: runs[0].id, name: runs[0].name, icon: runs[0].icon, task: runs[0].task,
       discuss: ev.discuss, discuss_models: ev.discuss_models, reason: ev.reason, fallback: ev.fallback, duration_ms: ev.duration_ms, tokens: tokenInfo(ev.usage), direct: !!ev.direct});
     st.ag = {};
     for (const run of runs) st.ag[run.id] = {run, deltaMsgs: new Set(), curText: null, tools: {}, gemini: run.provider === 'gemini', gpt: run.provider === 'openai'};
-    if (running?.chatId === store.current){ gReset(); showRoute(st.route, true); updateGraph(); }
+    if (shown){ gReset(); showRoute(st.route, true); updateGraph(); }
     return;
   }
   if (ev.type !== 'claude') return;
@@ -2086,7 +2324,7 @@ function handle(ev, c, am, st){
       if (b.type === 'tool_result' && aid && !parent) gSet(aid, 'thinking');
       if (b.type === 'tool_result' && s.tools[b.tool_use_id]){
         const p = s.tools[b.tool_use_id];
-        if (reviewer(p.name)){ reviewAt.set(p, Date.now()); setTimeout(updateGraph, BACK_MS + 50); }
+        if (reviewer(p.name) && !st.replay){ reviewAt.set(p, Date.now()); setTimeout(updateGraph, BACK_MS + 50); }
         p.result = b.content ?? ''; s.tools[b.tool_use_id].isError = !!b.is_error;
       }
     }
@@ -2107,7 +2345,7 @@ function handle(ev, c, am, st){
     }
     push({kind:'meta', text: bits.join(' · '), title: tk?.title});
   }
-  if (aid && running?.chatId === store.current && (d.type !== 'stream_event')) updateGraph();
+  if (aid && shown && (d.type !== 'stream_event')) updateGraph();
 }
 
 // ---------- 助理 (個人化摘要) ----------
@@ -2257,27 +2495,61 @@ document.addEventListener('click', e => {
 $('#lightbox').onclick = () => $('#lightbox').style.display = 'none';
 
 function askToken(){
+  if (REMOTE) return askPair();
   $('#msgs').innerHTML = `<div class="empty"><h1>${TOKEN ? '密碼不正確' : '需要密碼'}</h1><div>請貼上專案資料夾裡 <code>gui_token.txt</code> 的內容，或 <code>--token</code> 指定的密碼。<br>也可以直接開啟 server 視窗顯示的網址。</div>
     <form id="tokForm" class="prow" style="max-width:420px;margin:14px auto"><input id="tokIn" type="password" autocomplete="off" placeholder="密碼"><button class="pbtn">進入</button></form></div>`;
   $('#tokForm').onsubmit = e => { e.preventDefault(); const t = $('#tokIn').value.trim(); if (t){ localStorage.setItem('cg_token', t); location.reload(); } };
   $('#tokIn').focus();
 }
+// 手機：輸入電腦上顯示的配對碼
+let pairing = false;
+function askPair(msg){
+  if (pairing && !msg) return;
+  pairing = true; document.body.classList.add('remote', 'pairing');
+  $('#msgs').innerHTML = `<div class="empty"><h1>配對這台手機</h1><div>在電腦的 Claude GUI 打開「🧰 工具 → 📱 手機連線」，按「配對手機」，輸入畫面上的配對碼。</div>
+    <form id="pairForm" class="prow" style="max-width:420px;margin:14px auto"><input id="pairIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="配對碼" maxlength="12"><button class="pbtn">配對</button></form>
+    <div id="pairMsg" style="color:var(--err)">${esc(msg || '')}</div></div>`;
+  $('#pairForm').onsubmit = e => { e.preventDefault(); pair($('#pairIn').value); };
+}
+async function pair(code){
+  document.body.classList.add('remote', 'pairing');
+  try { await apiJson('/api/pair', {method: 'POST', body: JSON.stringify({code})}); location.reload(); }
+  catch(e){ askPair(e.message); }
+}
 (async () => {
+  const link = location.hash.match(/^#pair=([A-Za-z0-9]+)$/);   // 從 QR code 開啟；配對碼立即從網址移除
+  if (link) history.replaceState(null, '', location.pathname);
   try {
-    const r = await fetch(withTok('/api/config'), {headers:H});
-    if (r.status === 401){ askToken(); return; }
+    let r;
+    while (!(r = await fetch(withTok('/api/config'), {headers:H}).catch(() => null))){
+      connWarn('連不到電腦上的 Claude GUI，請確認電腦已開機、在同一個網路，並已開啟手機連線'); await waitWake(3000);
+    }
+    connWarn(null);
+    if (r.status === 401){
+      REMOTE = !!(await r.json().catch(() => ({}))).pair;
+      if (REMOTE && link) return pair(link[1]);
+      askToken(); return;
+    }
     const cfg = await r.json();
+    REMOTE = !!cfg.remote; document.body.classList.toggle('remote', REMOTE);
+    if (REMOTE){
+      if (settings.mode === 'shell') settings.mode = 'claude';
+      for (const k of ['pm', 'pmGpt']) if (settings[k] === 'bypassPermissions') settings[k] = 'default';
+      $('#pm option[value=bypassPermissions]').remove(); $('#mode option[value=shell]').remove();
+      $('#cwd').readOnly = true;   // 工作目錄只能在電腦上改
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    } else loadPhone();
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude && famOf(curModel()) === 'Claude'){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 23;
+    const SERVER_API = 24;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';
       w.hidden = false;
     }
   } catch(e){}
-  applySettings(); loadAgents().then(resetExtTarget); loadGemini(); loadGpt(); loadModels('claude');
+  applySettings(); loadAgents().then(resetExtTarget).finally(agentsLoaded); loadGemini(); loadGpt(); loadModels('claude');
   try {
     await migrateLocal();
     await refreshList();
@@ -2287,21 +2559,35 @@ function askToken(){
   else {
     try { await loadChat(c); applyChatMode(); } catch(e){ setCurrent(null); }
   }
-  resetExtTarget(); renderChat(); updateSend(); inp.focus();
+  resetExtTarget(); renderChat(); updateSend(); if (!isPhone()) inp.focus();   // 手機自動聚焦會彈出鍵盤
+  if (c?.ready){ await c.ready; c.ready = null; if (cur() === c) graphFromChat(); }
+  resume(cur());
+  watchChanges();
 })();
 
-// 切回這個分頁時同步列表 (其他裝置/分頁的新對話)
-window.addEventListener('focus', async () => {
-  if (running) return;
-  const before = cur();
-  try { await refreshList(); } catch(e){ return; }
-  const c = cur();
-  if (!c){ if (store.current) setCurrent(null); renderChat(); return; }
-  if (c !== before || !c.messages){
-    try { await loadChat(c); } catch(e){ setCurrent(null); }
-    renderChat();
-  } else renderList();
-});
+// ---------- 手機連線 (只在電腦上顯示) ----------
+let PH = null;
+async function phone(action, extra = {}){
+  $('#phStatus').textContent = action === 'on' ? '開啟中…（第一次會產生憑證）' : '';
+  try { PH = await apiJson('/api/remote', action ? {method: 'POST', body: JSON.stringify({action, ...extra})} : {}); renderPhone(); }
+  catch(e){ renderPhone(); $('#phStatus').textContent = '⚠ ' + e.message; }
+}
+async function loadPhone(){ try { PH = await apiJson('/api/remote'); renderPhone(); } catch(e){ $('#phCard').hidden = true; } }
+function renderPhone(){
+  if (!PH) return;
+  const ips = PH.on && !PH.ips.includes(PH.ip) ? [PH.ip, ...PH.ips] : PH.ips;
+  $('#phIp').innerHTML = ips.map(i => `<option${i === PH.ip ? ' selected' : ''}>${esc(i)}</option>`).join('') || '<option value="">找不到區網 IP</option>';
+  $('#phIp').disabled = PH.on; $('#phOn').checked = PH.on; $('#phOn').disabled = !PH.on && (!PH.supported || !ips.length);
+  $('#phCard').classList.toggle('on', PH.on); $('#phSetup').hidden = !PH.on;
+  $('#phStatus').textContent = !PH.supported ? '目前只支援在 Windows 上使用' : PH.on ? '已開啟：' + PH.url : '已關閉';
+  $('#phFp').textContent = PH.fingerprint; $('#phCa').href = withTok('/api/remote/ca.crt');
+  $('#phPairBox').hidden = !PH.code;
+  if (PH.code){ $('#phQr').innerHTML = PH.qr; $('#phCode').textContent = PH.code.replace(/(.{4})/, '$1-'); }
+  $('#phDevices').innerHTML = PH.devices.map(d => `<div class="pitem"><div class="ph"><span style="flex:1">📱 ${esc(d.name)} <small class="tdesc">${new Date(d.at).toLocaleString()} 配對</small></span><button class="pbtn ghost" data-id="${esc(d.id)}">撤銷</button></div></div>`).join('');
+}
+$('#phOn').onchange = e => phone(e.target.checked ? 'on' : 'off', {ip: $('#phIp').value});
+$('#phPair').onclick = () => phone('pair');
+$('#phDevices').onclick = e => { const id = e.target.dataset.id; if (id && confirm('撤銷後這支手機會立即斷線，要重新配對才能使用。確定嗎？')) phone('revoke', {id}); };
 </script>
 </body>
 </html>
