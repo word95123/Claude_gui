@@ -552,14 +552,34 @@ const withTok = u => TOKEN ? u + (u.includes('?')?'&':'?') + 'token=' + encodeUR
 // store.chats 裡的項目一開始只有 {id,title,mode,updated}，點開時才載入 messages
 let store = {chats: [], current: localStorage.getItem('cg_current')};
 let settings = JSON.parse(localStorage.getItem('cg_settings') || '{}');
-let pending = [];          // {id, preview, name, url, uploading}
-let running = null;        // {runId, ctrl, chatId}
+// 每個對話各自的草稿：輸入框文字與待送附件。key 是對話 id，'' = 還沒建立的新對話。只在記憶體，重新整理會清空
+const drafts = new Map();  // key -> {text, files: [{id, preview, name, url, uploading}]}
+function draftOf(id){
+  const k = id || '';
+  if (!drafts.has(k)) drafts.set(k, {text: '', files: []});
+  return drafts.get(k);
+}
+// 執行中的對話：每個對話最多一個，不同對話可以同時執行
+const runs = new Map();    // chatId -> {runId, ctrl, chatId}
+const curRun = () => runs.get(store.current);
+const MAX_RUNS = 5;        // 瀏覽器對同一主機最多 6 條連線，每個執行 (包含助理) 佔一條；要留一條給停止、存檔等請求
+function runsFull(){
+  if (runs.size + (asRunning ? 1 : 0) < MAX_RUNS) return false;
+  alert(`最多同時執行 ${MAX_RUNS} 個對話 (包含助理)，請等其中一個完成或先停止`);
+  return true;
+}
 const saveSettings = () => localStorage.setItem('cg_settings', JSON.stringify(settings));
 const cur = () => store.chats.find(c => c.id === store.current);
 // 每個對話有自己的工作目錄 (c.cwd)；settings.cwd 是新對話的預設值，舊對話沒有設定時也用它
 const chatCwd = c => (c && c.cwd) || settings.cwd || '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
 function setCurrent(id){
+  if ((id || '') !== (store.current || '')){   // 換對話：收起目前的草稿，換上另一個對話的
+    draftOf(store.current).text = inp.value;
+    store.current = id;
+    inp.value = draftOf(id).text;
+    autosize(); renderPending();
+  }
   store.current = id;
   id ? localStorage.setItem('cg_current', id) : localStorage.removeItem('cg_current');
 }
@@ -634,11 +654,11 @@ async function refreshList(){
   store.chats = chats.map(m => {
     const o = old.get(m.id);
     if (!o) return m;
-    if (o.messages && (running?.chatId === o.id || saveQueue.has(o.id) || o.revision === m.revision)) return o;
+    if (o.messages && (runs.has(o.id) || saveQueue.has(o.id) || o.revision === m.revision)) return o;
     return m;   // 其他裝置更新過 → 換成未載入的版本，點開時重新讀取
   });
   // 本機新建但還沒存到伺服器的對話 (例如正在執行中) 也要留著
-  for (const o of old.values()) if (!store.chats.some(c => c.id === o.id) && o.messages && (running?.chatId === o.id || saveQueue.has(o.id))) store.chats.unshift(o);
+  for (const o of old.values()) if (!store.chats.some(c => c.id === o.id) && o.messages && (runs.has(o.id) || saveQueue.has(o.id))) store.chats.unshift(o);
 }
 // 舊版存在 localStorage 的對話 → 搬到伺服器
 async function migrateLocal(){
@@ -939,10 +959,11 @@ function renderList(){
     d.onclick = async e => {
       if (e.target.classList.contains('e')){ editChatMeta(c); return; }
       if (e.target.classList.contains('x')){
-        if (running?.chatId === c.id){ alert('這個對話正在執行中，請先停止'); return; }
+        if (runs.has(c.id)){ alert('這個對話正在執行中，請先停止'); return; }
         if (!confirm(`刪除對話「${c.title || '新對話'}」？`)) return;
         if (!(await deleteChat(c))) return;
         if (store.current === c.id){ setCurrent(null); resetExtTarget(); }
+        drafts.delete(c.id);
         renderChat(); return;
       }
       await openChat(c);
@@ -950,11 +971,12 @@ function renderList(){
     l.appendChild(d);
   });
 }
-let raf = 0;
+const drawing = new WeakSet();   // 已排定重畫的訊息。要分開記：多個對話同時輸出時，才不會漏畫另一個的更新
 function updateMsg(m){
-  if (raf) return;
-  raf = requestAnimationFrame(() => {
-    raf = 0;
+  if (drawing.has(m)) return;
+  drawing.add(m);
+  requestAnimationFrame(() => {
+    drawing.delete(m);
     if (m._el && m._el.isConnected){
       // 內容整個重畫，要保留使用者展開的工具區塊，以及區塊內捲到的位置。
       // 用工具 id 對應，不能用順序：多個 agent 或 subagent 同時執行時，新內容會插在中間
@@ -1627,7 +1649,7 @@ const pathHtml = nodes => nodes.length ? '<ul>' + nodes.map(n =>
   `<li><div class="prow2 ${n.state}" title="${esc(n.name + (n.desc ? '\n' + n.desc.slice(0, 500) : ''))}"><i></i><span>${n.icon} ${esc(n.name)}${n.n > 1 ? ' ×' + n.n : ''}</span><span class="d">${esc((n.desc || '').slice(0, 120))}</span></div>${pathHtml(n.kids)}</li>`).join('') + '</ul>' : '';
 // 目前要畫在圖上的那一輪：執行中看最新一則，否則看最後一次有分派的
 function routeMsg(){
-  const c = cur(), live = !!running && running.chatId === store.current;
+  const c = cur(), live = !!curRun();
   if (!c || c.mode !== 'graph' || !c.messages) return {live};
   for (const m of live ? c.messages.slice(-1) : [...c.messages].reverse()){
     const route = (m.parts || []).findLast(p => p.kind === 'route');
@@ -1740,9 +1762,8 @@ function graphAgentDone(run, route){
   if (!route.direct) G.edges[run.id] = run.state === 'failed' ? 'failed' : 'done';
   updateGraph();
 }
-// 執行中更新某個 agent 的狀態 (只在畫面顯示的就是執行中的對話時)
+// 執行中更新某個 agent 的狀態 (呼叫前要先確認畫面顯示的就是這個對話)
 function gSet(id, state, stat){
-  if (!running || running.chatId !== store.current) return;
   if (G.agents[id] === state && (G.stat[id] || '') === (stat || '')) return;
   G.agents[id] = state; G.stat[id] = stat || '';
   updateGraph();
@@ -1766,7 +1787,7 @@ function showRoute(p, live){
   }
 }
 function pickLead(id){
-  if (running?.chatId === store.current && store.current) return;   // 執行中不能換
+  if (curRun()) return;   // 執行中不能換
   if (id === 'gpt' && GPT.problem) return openGptSetup();
   settings.lead = id === 'gpt' ? 'gpt' : ''; saveSettings(); applySettings(); inp.focus();
 }
@@ -1850,11 +1871,13 @@ $('#newChat').onclick = () => { setCurrent(null); resetExtTarget(); applySetting
 // ---------- 附件 (圖片與一般檔案) ----------
 const MAX_FILE_MB = 20;   // 與 server.py 的 MAX_UPLOAD 相同
 function addFiles(files){
+  const draft = draftOf(store.current);   // 上傳途中切換對話，附件仍留在原本的對話
+  const drop = item => { draft.files = draft.files.filter(x => x !== item); };
   for (const f of files){
     if (f.size > MAX_FILE_MB * 1024 * 1024){ alert(`「${f.name}」超過 ${MAX_FILE_MB}MB，無法上傳`); continue; }
     const isImg = f.type.startsWith('image/') && /^image\/(png|jpeg|gif|webp|bmp)$/.test(f.type);
     const item = {id: uid(), name: f.name || (isImg ? 'paste.png' : 'file'), isImg, uploading: true};
-    pending.push(item); renderPending();
+    draft.files.push(item); renderPending();
     const r = new FileReader();
     r.onload = async () => {
       if (isImg) item.preview = r.result;
@@ -1865,21 +1888,21 @@ function addFiles(files){
         if (!res.ok) throw new Error(j.error);
         Object.assign(item, {uploading:false, url:j.url, file:j.name, isImg: j.kind === 'image'});
         if (j.text_error) saveWarn(`「${item.name}」已上傳，但無法轉成文字 (Claude 可能讀不到內容)：${j.text_error}`);
-      } catch(e){ alert(`「${item.name}」上傳失敗: ` + e.message); pending = pending.filter(x => x !== item); }
+      } catch(e){ alert(`「${item.name}」上傳失敗: ` + e.message); drop(item); }
       renderPending();
     };
-    r.onerror = () => { alert(`「${item.name}」讀取失敗`); pending = pending.filter(x => x !== item); renderPending(); };
+    r.onerror = () => { alert(`「${item.name}」讀取失敗`); drop(item); renderPending(); };
     r.readAsDataURL(f);
   }
 }
 function renderPending(){
-  const p = $('#pending'); p.innerHTML = '';
-  pending.forEach(it => {
+  const p = $('#pending'), draft = draftOf(store.current); p.innerHTML = '';
+  draft.files.forEach(it => {
     const d = document.createElement('div'); d.className = 'pi' + (it.isImg ? '' : ' file') + (it.uploading ? ' up' : '');
     d.title = it.name + (it.uploading ? ' (上傳中…)' : '');
     d.innerHTML = it.isImg ? `<img src="${it.preview||''}"><button>✕</button>`
       : `📄<span>${esc(it.name)}</span><button>✕</button>`;
-    d.querySelector('button').onclick = () => { pending = pending.filter(x => x !== it); renderPending(); };
+    d.querySelector('button').onclick = () => { draft.files = draft.files.filter(x => x !== it); renderPending(); };
     p.appendChild(d);
   });
   updateSend();
@@ -1901,20 +1924,20 @@ const inp = $('#input');
 const autosize = () => { inp.style.height = 'auto'; inp.style.height = inp.scrollHeight + 'px'; };
 inp.addEventListener('input', () => { autosize(); updateSend(); });
 inp.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); if (!running) send(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); if (!curRun()) send(); }
 });
 function updateSend(){
-  const b = $('#send');
-  if (running){ b.textContent = '■'; b.className = 'stop'; b.disabled = false; b.title = '停止'; return; }
+  const b = $('#send'), files = draftOf(store.current).files;
+  if (curRun()){ b.textContent = '■'; b.className = 'stop'; b.disabled = false; b.title = '停止'; return; }
   b.textContent = '↑'; b.className = ''; b.title = '送出 (Enter)';
-  b.disabled = pending.some(p => p.uploading) || (!inp.value.trim() && !pending.length);
+  b.disabled = files.some(p => p.uploading) || (!inp.value.trim() && !files.length);
 }
-$('#send').onclick = () => running ? stop() : send();
+$('#send').onclick = () => curRun() ? stop() : send();
 
-async function stop(){
-  const r = running; if (!r) return;
+async function stop(){   // 只停止目前顯示的對話
+  const r = curRun(); if (!r) return;
   await fetch('/api/stop', {method:'POST', headers:H, body: JSON.stringify({run_id: r.runId})}).catch(()=>{});
-  setTimeout(() => { if (running === r) r.ctrl.abort(); }, 1000);   // 通常伺服器會自己送完結束事件，沒有才強制中斷
+  setTimeout(() => { if (runs.get(r.chatId) === r) r.ctrl.abort(); }, 1000);   // 通常伺服器會自己送完結束事件，沒有才強制中斷
 }
 
 // 讀取 /api/chat 的 SSE：每個事件呼叫 onEvent，每收到一段資料後呼叫 onChunk
@@ -1933,15 +1956,18 @@ async function readEvents(res, onEvent, onChunk){
   }
 }
 async function send(){
-  if (cwdChange && !(await cwdChange) || running) return;   // 目錄沒改成功就先不要執行
-  const text = inp.value.trim();
-  const imgs = pending.filter(p => !p.uploading && p.file);
+  const from = store.current;
+  if (cwdChange && !(await cwdChange) || store.current !== from || curRun()) return;   // 目錄沒改成功，或等待時切到別的對話，就先不要執行
+  const draft = draftOf(from), text = inp.value.trim();
+  const imgs = draft.files.filter(p => !p.uploading && p.file);
   if (!text && !imgs.length) return;
+  if (runsFull()) return;
   const mode = settings.mode || 'claude';
   let c = cur();
   const cwd = chatCwd(c);
   if (c && !c.messages){
     try { await loadChat(c); } catch(e){ alert('載入對話失敗: ' + e.message); return; }
+    if (store.current !== from || curRun()) return;   // 載入時切到別的對話，或已經送出
   }
   const model = curModel(), gem = isGem(model), gpt = mode === 'claude' && isGpt(model);
   // 換模式，或在 Claude、ChatGPT、Gemini 之間切換 (彼此沒有對方的記憶) → 開新對話
@@ -1962,12 +1988,13 @@ async function send(){
   if (ta) um.to = (ta.icon ? ta.icon + ' ' : '') + ta.name;   // 直接問某個 agent
   const am = {role:'assistant', parts: [], live: true, gemini: gem || undefined, gpt: gpt || undefined};
   c.messages.push(um, am);
-  inp.value = ''; autosize(); pending = []; renderPending();
+  draft.text = ''; draft.files = [];   // 換模式時會開新對話，原本對話的草稿也要清掉
+  inp.value = ''; autosize(); renderPending();
   saveChat(c); renderChat();
 
   const runId = uid() + uid();
   const ctrl = new AbortController();
-  running = {runId, ctrl, chatId: c.id}; updateSend();
+  runs.set(c.id, {runId, ctrl, chatId: c.id}); updateSend();
   const st = {textByMsg: {}, deltaMsgs: new Set(), curText: null, tools: {}, term: null};
   try {
     const res = await fetch('/api/chat', {method:'POST', headers:H, signal: ctrl.signal, body: JSON.stringify({
@@ -1988,7 +2015,7 @@ async function send(){
     if (e.name === 'AbortError'){ if (!st.stopped) am.parts.push({kind:'meta', text:'⏹ 已停止'}); }
     else am.parts.push({kind:'error', text: String(e.message || e)});
   }
-  am.live = false; running = null; updateSend();
+  am.live = false; runs.delete(c.id); updateSend();
   for (const p of am.parts) for (const a of p.agents || []) if (a.state === 'running') a.state = 'stopped';   // 停止或斷線，沒收到結束事件
   if (settings.toolsOpen && !gem && !gpt) loadUsage(true);   // 跑完一次就更新用量
   updateMsg(am);   // 只更新這則回應；整頁重畫會打斷正在往上看的人
@@ -1997,6 +2024,7 @@ async function send(){
 }
 
 function handle(ev, c, am, st){
+  const shown = c.id === store.current;   // 背景執行的對話只更新紀錄，不動畫面上的關係圖
   if (ev.type === 'output'){
     if (!st.term){ st.term = {kind:'term', text:''}; am.parts.push(st.term); }
     st.term.text += ev.text; return;
@@ -2013,13 +2041,13 @@ function handle(ev, c, am, st){
   if (ev.type === 'agent_exit'){
     s.run.state = ev.code === 0 && !s.failed ? 'done' : ev.code === -1 ? 'stopped' : 'failed';
     if (s.run.state === 'failed' && !am.parts.some(p => p.ag === s.run.id && p.kind === 'error')) push({kind:'error', text:`結束代碼 ${ev.code}`});
-    if (running?.chatId === store.current) graphAgentDone(s.run, st.route);
+    if (shown) graphAgentDone(s.run, st.route);
     return;
   }
   if (ev.type === 'exit'){
     if (ev.code === -1){ am.parts.push({kind:'meta', text:'⏹ 已停止'}); st.stopped = true; }
     if (c.mode === 'graph'){
-      if (running?.chatId === store.current && G.router === 'thinking'){ G.router = 'idle'; updateGraph(); }
+      if (shown && G.router === 'thinking'){ G.router = 'idle'; updateGraph(); }
       return;
     }
     if (c.mode === 'shell') am.parts.push({kind:'meta', text: `exit code ${ev.code}`});
@@ -2029,12 +2057,12 @@ function handle(ev, c, am, st){
   if (ev.type === 'route_start'){   // 圖形模式：主要 agent 開始判斷
     st.route = {kind: 'route', router: ev.router};
     am.parts.push(st.route);
-    if (running?.chatId === store.current){ gReset(); G.router = 'thinking'; updateGraph(); }
+    if (shown){ gReset(); G.router = 'thinking'; updateGraph(); }
     return;
   }
   if (ev.type === 'route' && ev.failed){   // 主要 agent 本身執行失敗 (錯誤內容接著由 stderr 送來)
     Object.assign(st.route || (st.route = am.parts[am.parts.push({kind: 'route'}) - 1]), {failed: true});
-    if (running?.chatId === store.current){ gReset(); updateGraph(); }
+    if (shown){ gReset(); updateGraph(); }
     return;
   }
   if (ev.type === 'route'){         // 主要 agent 選好了 (或使用者直接指定)，可能不只一個
@@ -2044,7 +2072,7 @@ function handle(ev, c, am, st){
       discuss: ev.discuss, discuss_models: ev.discuss_models, reason: ev.reason, fallback: ev.fallback, duration_ms: ev.duration_ms, tokens: tokenInfo(ev.usage), direct: !!ev.direct});
     st.ag = {};
     for (const run of runs) st.ag[run.id] = {run, deltaMsgs: new Set(), curText: null, tools: {}, gemini: run.provider === 'gemini', gpt: run.provider === 'openai'};
-    if (running?.chatId === store.current){ gReset(); showRoute(st.route, true); updateGraph(); }
+    if (shown){ gReset(); showRoute(st.route, true); updateGraph(); }
     return;
   }
   if (ev.type !== 'claude') return;
@@ -2060,16 +2088,16 @@ function handle(ev, c, am, st){
   } else if (d.type === 'stream_event'){
     if (parent) return;   // subagent 的內容用後面完整的 assistant 訊息，避免混進主要回覆
     const e = d.event || {};
-    if (e.type === 'message_start'){ s.curMsg = e.message?.id; s.curText = null; if (aid) gSet(aid, 'thinking'); }
+    if (e.type === 'message_start'){ s.curMsg = e.message?.id; s.curText = null; if (aid && shown) gSet(aid, 'thinking'); }
     else if (e.type === 'content_block_start'){
       s.curText = null;
       const b = e.content_block || {};
-      if (aid && b.type === 'tool_use') gSet(aid, 'tool', reviewer(b.name) ? '與其他 AI 討論' : '使用工具：' + b.name);
-      else if (aid && b.type === 'thinking') gSet(aid, 'thinking');
+      if (aid && shown && b.type === 'tool_use') gSet(aid, 'tool', reviewer(b.name) ? '與其他 AI 討論' : '使用工具：' + b.name);
+      else if (aid && shown && b.type === 'thinking') gSet(aid, 'thinking');
     }
     else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta'){
       if (!s.curText){ s.curText = push({kind:'text', text:''}); }
-      if (aid) gSet(aid, 'replying');
+      if (aid && shown) gSet(aid, 'replying');
       s.curText.text += e.delta.text;
       if (s.curMsg) s.deltaMsgs.add(s.curMsg);
     }
@@ -2083,7 +2111,7 @@ function handle(ev, c, am, st){
     }
   } else if (d.type === 'user'){
     for (const b of (Array.isArray(d.message?.content) ? d.message.content : [])){
-      if (b.type === 'tool_result' && aid && !parent) gSet(aid, 'thinking');
+      if (b.type === 'tool_result' && aid && shown && !parent) gSet(aid, 'thinking');
       if (b.type === 'tool_result' && s.tools[b.tool_use_id]){
         const p = s.tools[b.tool_use_id];
         if (reviewer(p.name)){ reviewAt.set(p, Date.now()); setTimeout(updateGraph, BACK_MS + 50); }
@@ -2107,7 +2135,7 @@ function handle(ev, c, am, st){
     }
     push({kind:'meta', text: bits.join(' · '), title: tk?.title});
   }
-  if (aid && running?.chatId === store.current && (d.type !== 'stream_event')) updateGraph();
+  if (aid && shown && (d.type !== 'stream_event')) updateGraph();
 }
 
 // ---------- 助理 (個人化摘要) ----------
@@ -2192,7 +2220,7 @@ function asTools(){
   }
 }
 async function asRun(){
-  if (asRunning) return;
+  if (asRunning || runsFull()) return;
   const am = {role: 'assistant', parts: [], live: true, assistant: true};
   const c = {mode: 'claude', messages: []};   // 不屬於任何對話，只是借用 handle() 解析事件
   const st = {textByMsg: {}, deltaMsgs: new Set(), curText: null, tools: {}, term: null};
@@ -2292,7 +2320,7 @@ function askToken(){
 
 // 切回這個分頁時同步列表 (其他裝置/分頁的新對話)
 window.addEventListener('focus', async () => {
-  if (running) return;
+  if (runs.size) return;
   const before = cur();
   try { await refreshList(); } catch(e){ return; }
   const c = cur();

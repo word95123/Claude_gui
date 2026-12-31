@@ -52,7 +52,7 @@ tab('Gemini');ok('Gemini agent 的底層是 Gemini API',active()==='Gemini'&&lan
 
 // 重播 Claude 開 subagent 的事件
 const c=cur(),am={role:'assistant',parts:[],live:true},st={deltaMsgs:new Set(),tools:{}};
-c.messages.push({role:'user',text:'sub'},am);running={runId:'x',ctrl:new AbortController(),chatId:c.id};renderChat();
+c.messages.push({role:'user',text:'sub'},am);runs.set(c.id,{runId:'x',ctrl:new AbortController(),chatId:c.id});renderChat();
 const ev=d=>handle({type:'claude',agent:'cl',data:d},c,am,st),use=(id,name,input,parent)=>ev({type:'assistant',parent_tool_use_id:parent||null,message:{id:'m'+id,content:[{type:'tool_use',id,name,input}]}});
 const res=(id,parent,err)=>ev({type:'user',parent_tool_use_id:parent||null,message:{content:[{type:'tool_result',tool_use_id:id,content:'r',is_error:!!err}]}});
 const row=t=>[...document.querySelectorAll('.prow2')].find(x=>x.textContent.includes(t));
@@ -74,7 +74,7 @@ ev({type:'system',subtype:'task_notification',tool_use_id:'B',status:'completed'
 ok('背景 subagent 收到通知後完成',row('Plan').classList.contains('done'));
 ev({type:'assistant',parent_tool_use_id:'A',message:{id:'s',content:[{type:'text',text:'SUBTEXT'}]}});
 ev({type:'assistant',message:{id:'z',content:[{type:'text',text:'MAINTEXT'}]}});
-handle({type:'agent_exit',agent:'cl',code:0},c,am,st);am.live=false;running=null;await saveChat(c);renderChat();
+handle({type:'agent_exit',agent:'cl',code:0},c,am,st);am.live=false;runs.delete(c.id);await saveChat(c);renderChat();
 const last=document.querySelector('#msgs > :last-child .as');
 ok('subagent 內容收在它的工具裡',last.querySelector('.sublog').textContent.includes('SUBTEXT')&&[...last.children].filter(x=>x.tagName==='P').map(x=>x.textContent).join()==='MAINTEXT');
 ok('上半部完全沒有移動',top_()===before);
@@ -84,7 +84,7 @@ const key=$('#gPaths').textContent;store.chats=[];await refreshList();await open
 ok('重新載入後可重畫',$('#gPaths').textContent===key&&key.includes('Nested'));
 $('#newChat').click();ok('新對話會清空',lanes().length===0&&$('#gDetail').hidden&&$('#graphView').offsetHeight===h0);
 p=go('SLOW');await W(()=>G.agents.slow==='replying');await stop();await p;
-ok('停止',document.querySelectorAll('.agsec.stopped').length===2&&!running);
+ok('停止',document.querySelectorAll('.agsec.stopped').length===2&&!runs.size);
 pickTarget('gem');await go('hi');ok('直接對話',active()==='Gemini'&&$('#msgs').textContent.includes('你好世界')&&lanes().length===1);
 """
 
@@ -342,7 +342,7 @@ pick('gpt');ok('圖上只列勾選的 AI',marks()==='○Gemini:',marks());pick('
 tg.click();ok('關閉討論就隱藏，節點與高度不變',marks()===''&&top_()===pos&&$('#graphView').offsetHeight===gh);tg.click();
 GPT.problem='尚未登入';applySettings();ok('只列出能參與的 AI',marks()==='○Gemini:',marks());GPT.problem='';applySettings();
 const c2={id:'r2',mode:'graph',title:'t',messages:[]},play=(discuss,agents)=>{const m={role:'assistant',parts:[],live:true},s={deltaMsgs:new Set(),tools:{}};c2.messages=[m];
-  running={runId:'x',ctrl:new AbortController(),chatId:'r2'};renderChat();handle({type:'route',agents,discuss},c2,m,s);return d=>handle({type:'claude',agent:'cl',data:d},c2,m,s)};
+  runs.set('r2',{runId:'x',ctrl:new AbortController(),chatId:'r2'});renderChat();handle({type:'route',agents,discuss},c2,m,s);return d=>handle({type:'claude',agent:'cl',data:d},c2,m,s)};
 store.chats=[c2];store.current='r2';
 const edge=id=>document.querySelector(`.gedge[data-id="${id}"]`).getAttribute('class'),leadE=()=>document.querySelector('.gedge.lead.on').getAttribute('class'),leadN=x=>document.querySelector(`.glead[data-lead=${x}]`);
 let e2=play([],[{id:'cl',name:'Cl'},{id:'gem',name:'Gem'}]);ok('同時分派的那一輪不討論，不顯示',marks()==='',marks());
@@ -359,7 +359,7 @@ use2('g2','gpt');ok('再次送審會重新顯示審查中',marks()==='ChatGPT:ru
 res2('g2','結論：同意');use2('h2','gemini');e2({type:'user',message:{content:[{type:'tool_result',tool_use_id:'h2',content:'未送審：Gemini 已經同意了',is_error:true}]}});
 ok('顯示最新結論，被擋下的不會蓋掉',marks()==='✓ChatGPT:ok,✓Gemini:ok'&&rev().title.includes('同意（第 2 次審查）'),marks()+rev().title);
 renderChat();ok('審查卡片標出第幾次',[...document.querySelectorAll('details.review')].map(x=>x.querySelector('.n').textContent.replace(/^\S+ /,'')+'/'+x.querySelector('.vd').textContent).join()==='ChatGPT 審查/需要修改,Gemini 審查/同意,ChatGPT 第 2 次審查/同意,Gemini 審查/未送審',[...document.querySelectorAll('details.review')].map(x=>x.querySelector('.n').textContent+x.querySelector('.vd').textContent));
-use2('k','gpt');running=null;graphFromChat();ok('停止後圖上不會一直審查中',marks()==='■ChatGPT:,✓Gemini:ok'&&rev().title.includes('已停止'),marks());
+use2('k','gpt');runs.delete('r2');graphFromChat();ok('停止後圖上不會一直審查中',marks()==='■ChatGPT:,✓Gemini:ok'&&rev().title.includes('已停止'),marks());
 store.current=null;agentById('cl').follow=true;applySettings();
 leadN('gpt').click();ok('可以改用 GPT 當主要 agent',curModel()==='gpt:'&&leadN('gpt').getAttribute('aria-checked')==='true'&&!$('#gptModels').hidden&&$('#claudeModels').hidden&&node('cl').querySelector('.gmod').textContent.startsWith('GPT'));
 ok('GPT 主導時改成可選 Claude',who()==='claude+,gemini+'&&marks()==='○Claude:,○Gemini:',who()+marks());
@@ -380,6 +380,49 @@ ok('面板沒有橫向溢出',$('#discussCard').scrollWidth<=$('#discussCard').c
 """
 
 
+# 多個對話同時執行；草稿與附件各自保留
+PARALLEL = r"""
+await W(()=>GEM.configured&&node('cl')&&document.activeElement===inp);
+const type=x=>{inp.value=x;inp.dispatchEvent(new Event('input'))},btn=$('#send'),files=()=>$('#pending').children.length;
+const msgs=()=>$('#msgs').textContent,file=n=>new File(['x'],n,{type:'text/plain'});
+let release=null;const sent=[],stops=[],of=window.fetch;
+window.fetch=(u,o)=>{if(u==='/api/chat')sent.push(JSON.parse(o.body));if(u==='/api/stop')stops.push(JSON.parse(o.body).run_id);
+  return u==='/api/upload'&&release===null?new Promise(r=>{release=()=>r(of(u,o))}):of(u,o)};
+const pa=go('SLOW A');await W(()=>G.agents.slow==='replying');const A=cur(),runA=curRun();
+ok('A 執行中顯示停止',btn.className==='stop');
+type('A 的草稿');$('#newChat').click();
+ok('切到新對話：可送出、輸入框是空的',btn.className===''&&inp.value===''&&!curRun()&&runs.size===1);
+ok('A 的進度不會畫到別的對話',!Object.values(G.agents).includes('replying')&&G.router==='idle',JSON.stringify(G.agents));
+type('PAIR B');btn.click();await W(()=>sent.length===2);const B=cur(),runB=curRun();
+ok('A 執行中 B 也送得出去',B!==A&&runs.size===2&&sent[1].message==='PAIR B'&&sent[1].run_id!==sent[0].run_id&&inp.value==='');
+await W(()=>!runs.has(B.id));await new Promise(r=>setTimeout(r,100));
+ok('B 先完成，A 還在跑',runs.get(A.id)===runA&&btn.className===''&&msgs().includes('CLAUDE-REPLY')&&!msgs().includes('SLOW A'));
+await openChat(A);ok('切回 A：草稿還在、仍可停止',inp.value==='A 的草稿'&&btn.className==='stop'&&msgs().includes('SLOW A')&&!msgs().includes('PAIR B'));
+ok('切回 A：關係圖恢復執行中',G.agents.slow==='thinking'||G.agents.slow==='replying',JSON.stringify(G.agents));
+await openChat(B);const pb=go('SLOW B2');await W(()=>G.agents.slow==='replying');const runB2=curRun();
+btn.click();await pb;
+ok('停止只停目前的對話',stops.join()===runB2.runId&&!runs.has(B.id)&&runs.get(A.id)===runA&&B.messages.at(-1).parts.some(p=>p.text==='⏹ 已停止')&&A.messages.at(-1).live===true);
+await openChat(A);await stop();await pa;ok('再停 A',runs.size===0&&stops[1]===runA.runId&&inp.value==='A 的草稿'&&btn.className==='');
+const saved=await Promise.all([A,B].map(c=>apiJson('/api/chats/'+c.id)));
+ok('兩個對話各自存檔，沒有混在一起',saved[0].messages.length===2&&saved[1].messages.length===4&&!JSON.stringify(saved[0]).includes('PAIR B')&&!JSON.stringify(saved[1]).includes('SLOW A'));
+// 附件：上傳途中切換
+addFiles([file('a.txt')]);await W(()=>release);ok('上傳中不能送出',files()===1&&btn.disabled);
+await openChat(B);ok('附件不會跟到 B',files()===0&&inp.value==='');
+addFiles([file('b.txt')]);type('B 的草稿');await W(()=>draftOf(B.id).files[0].file);
+release();await W(()=>draftOf(A.id).files[0].file);ok('A 上傳完成不影響 B',files()===1&&$('#pending').textContent.includes('b.txt'));
+await openChat(A);ok('A 的附件與草稿都在',files()===1&&$('#pending').textContent.includes('a.txt')&&inp.value==='A 的草稿'&&!btn.disabled);
+pickTarget('gem');btn.click();await W(()=>sent.length===4);await W(()=>!runs.size);
+ok('只送出 A 的附件',sent[3].message==='A 的草稿'&&sent[3].files.length===1&&sent[3].files[0]===A.messages.at(-2).files[0].url.split('/').pop().split('?')[0],JSON.stringify(sent[3].files)+JSON.stringify(A.messages.at(-2).files));
+ok('送出後清空 A',files()===0&&inp.value==='');
+await openChat(B);ok('B 的草稿沒有被清掉',files()===1&&inp.value==='B 的草稿');
+// 上限
+let msg='';window.alert=m=>{msg=m};for(let i=0;i<MAX_RUNS;i++)runs.set('z'+i,{chatId:'z'+i});
+const k=sent.length;await send();ok('超過上限會提示，草稿保留',msg.includes('最多同時')&&sent.length===k&&inp.value==='B 的草稿');
+msg='';await asRun();ok('超過上限時助理也不會開始',msg.includes('最多同時')&&!asRunning&&sent.length===k);
+msg='';runs.delete('z0');asRunning={};await send();ok('助理執行中也算一個',msg.includes('最多同時')&&sent.length===k);asRunning=null;runs.clear();
+"""
+
+
 @unittest.skipUnless(BROWSER, "找不到 Edge / Chrome")
 class UiTest(unittest.TestCase):
     def test_revision_and_assistant(self):
@@ -395,6 +438,11 @@ asDenied=['mcp__unknown__write','WebSearch'];asRender();
 ok('摘要分類與授權',$('#asTabs').children.length===2 && document.querySelectorAll('.asdeny button').length===1);
 ok('當天快取',sameDay(AS.last.at, Date.now())&&!sameDay(0, Date.now()));
 """, timeout=15))
+
+    def test_parallel_chats(self):
+        with open(providers.KEY_FILE, "w") as f:
+            f.write(graph.base.GOOD)
+        self.check(run_page(PARALLEL))
 
     def test_graph_page(self):
         with open(providers.KEY_FILE, "w") as f:
