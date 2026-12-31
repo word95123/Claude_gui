@@ -1,6 +1,6 @@
 # Claude GUI
 
-類似 claude.ai 的本機網頁介面：在瀏覽器輸入文字或貼上圖片，由這台電腦上的 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI（或 PowerShell / bash）實際執行，並即時串流顯示結果。
+類似 claude.ai 的本機網頁介面：在瀏覽器輸入文字或貼上圖片，由這台電腦上的 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI 實際執行，並即時串流顯示結果；也可以改用 ChatGPT（Codex CLI）、Gemini，或直接執行 PowerShell / bash 指令。
 
 - 只用 Python 標準函式庫，**不需要安裝任何套件**
 - 前端是單一 HTML 檔，不需要 build
@@ -9,13 +9,25 @@
 
 ## 畫面
 
-![Claude GUI 主畫面：左側對話列表、中間 Agent 關係圖與對話內容、右側工具面板](docs/assistant.png)
+![Claude GUI 主畫面：左側對話列表、中間 Agent 關係圖與輸入框、右側工具面板](docs/claude_gui.png)
 
 *圖形模式的主畫面，右側已展開 🧰 工具面板*
 
 - **左側**：對話列表，可新增、切換對話
-- **中間**：上方是 Agent 關係圖，顯示訊息分派給哪個 agent；下方是對話內容與輸入框
-- **右側**：工具面板，包含圖形模式開關、助理（今日摘要）、Claude 用量、Plugin 搜尋與安裝；旁邊的 MCP 圖示是 AI 討論開關、ChatGPT 與 Gemini 設定
+- **中間**：最上面是模式、權限與目錄；接著是 Agent 關係圖，顯示訊息分派給哪個 agent；下方是對話內容與輸入框，輸入框裡可以選模型
+- **右側**：工具面板，包含圖形模式開關、助理（今日摘要）、Claude 用量、Plugin 搜尋與安裝
+
+### MCP 面板
+
+<img src="docs/mcp.png" width="300" alt="MCP 面板：AI 討論開關與審查者、ChatGPT 授權方式、Gemini 設定狀態">
+
+點 🧰 左邊的 MCP 圖示打開，跟工具面板一次只會開一個：
+
+- **💬 AI 討論**：開關、要參與審查的 AI，以及各自使用的模型（見 [AI 討論](#ai-討論)）
+- **🤖 ChatGPT**：選擇用 API key 或 ChatGPT 訂閱（見 [ChatGPT](#chatgptapi-或訂閱)）
+- **🔑 Gemini**：設定 API key（見 [Gemini 聊天](#gemini-聊天)）
+
+### 助理視窗
 
 ![助理視窗：上方是重點、Email、天氣、JIRA 分類標籤，下方是今天的重點摘要](docs/assistant2.png)
 
@@ -31,18 +43,73 @@
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令
 - **圖片與檔案**：貼上、拖曳或點 📎 上傳（單檔上限 20MB）。圖片會顯示預覽；其他檔案（文件、程式碼、CSV、PDF…）以檔案卡片顯示，Claude 會依檔案類型讀取。Word 檔（`.docx`；`.doc`、`.rtf`、`.odt` 需要本機裝有 Microsoft Word）上傳時會自動轉出一份 `.txt`，讓 Claude 不需額外權限就能讀取內容。Shell 模式下附件路徑在 `$FILES`，圖片另外在 `$IMAGES`
 - **可調整**：權限模式、模型
+- **對話描述（skill）**：在對話列表的 ✎ 寫下這個對話的目的、步驟與格式，之後每則訊息都會附上（CLI 模式與圖形模式有效）
 - **每個對話有自己的工作目錄**：右上角「對話目錄」或對話列表的 ✎ 可以修改，目錄不存在會先詢問是否建立；還沒開始對話時，那一欄是新對話的「預設目錄」
 - **對話紀錄存在伺服器端**（`history/`），換瀏覽器、換裝置都看得到
 - 可隨時停止執行中的指令（會結束整個行程樹）
 - 支援深色模式
 - **主題標籤**：新對話畫面可點選主題（LAN、LED、AVSystem…），自動在訊息前加上 `[主題]`
-- **助理**：右側 🧰 工具面板的「今日摘要」，依你寫的內容（email、天氣、JIRA issue…）整理好顯示在彈出視窗，每個主題（輸出的 `##` 標題）一個分類標籤；每天第一次打開會自動整理。只有搜尋類工具，連接器的工具要逐一同意才會使用；Gmail、JIRA 預設停用。管理者可從一般 Claude Code 的 /mcp 檢查連接器，確認工具唯讀後把完整的 mcp__伺服器__工具名稱加入 server.py 的 ASSISTANT_READONLY 集合並重啟。使用者仍需在 claude.ai 授權並逐項同意。WebFetch 只允許天氣 API
+- **助理**：把 email、天氣、JIRA issue 等資訊整理成今日摘要（見[下方說明](#助理今日摘要)）
 - **Claude 用量**：右側 🧰 工具面板顯示 `/usage` 的額度（目前工作階段、本週），開啟面板與每次執行完會自動更新
+
+## 架構
+
+後端是單一 Python 行程，負責把網頁的請求轉給本機的 CLI 或 Gemini API，再把結果串流回瀏覽器。
+
+```mermaid
+flowchart LR
+    UI["瀏覽器<br/>static/index.html"] <-->|"HTTP / SSE"| S["server.py<br/>ThreadingHTTPServer"]
+    S --> C["claude -p"]
+    S --> OC["openai_codex.py"] --> CX["codex exec"]
+    S --> P["providers.py"] --> G["Gemini API"]
+    S --> SH["PowerShell / bash"]
+    S <--> D[("history/<br/>uploads/")]
+```
+
+### 模式與執行方式
+
+| 模式 | 實際執行 |
+|---|---|
+| CLI 模式：Claude | `claude -p --output-format stream-json` |
+| CLI 模式：GPT | `codex exec --json`，由 `openai_codex.py` 轉成跟 Claude 相同的事件格式 |
+| 圖形模式 | 先由中繼選出 agent，再各自用 Claude、Codex 或 Gemini 執行 |
+| Shell 模式 | Windows 用 `powershell -Command`，其他系統用 `bash -lc` |
+| 助理 | `claude -p`，只開放搜尋類工具，沒有預先同意的一律拒絕 |
+
+### 圖形模式的流程
+
+```mermaid
+flowchart TD
+    M["使用者訊息"] --> R["中繼：只負責選 agent<br/>claude -p --output-format json --max-turns 1"]
+    M -->|"在關係圖上直接點選 agent"| A
+    R -->|"1～4 個，同時執行"| A["agent（agents.json）<br/>Claude / Codex / Gemini"]
+    A -.->|"選用：AI 討論"| T["tools/ai_mcp.py<br/>MCP server"]
+    T -.-> V["唯讀審查者<br/>Claude / ChatGPT / Gemini"]
+    A --> O["回覆"]
+```
+
+- **AI 討論**（虛線）只在這些條件都成立時才會掛上：開關已開啟、只分派給一個 agent、該 agent 的 `discuss` 為 `true`、有審查者可用
+- **圖片處理 agent** 由 Claude 執行，再用 shell 呼叫 `tools/gemini.py`
+
+### 一則訊息的流程
+
+1. 網頁送出 `POST /api/chat`；附件已先經由 `/api/upload` 存到 `uploads/`
+2. `server.py` 啟動對應的行程，用 SSE 送回事件：`start` → `route_start`、`route`（圖形模式）→ `claude` / `output` / `stderr` → `agent_exit`（圖形模式）→ `exit`
+3. 網頁即時顯示，並用 `PUT /api/chats/<id>` 把對話存到 `history/`
+4. 按停止時送出 `POST /api/stop`，結束這次執行的所有行程，包含同時執行的其他 agent
+
+### 設計重點
+
+- **對話記憶**：Claude 用 `--resume`、Codex 用 `resume` 接續自己的 session；Gemini 沒有 session，由網頁附上先前內容。圖形模式的每個 agent 分開記
+- **存檔**：每個對話有版本號（`revision`），版本不符時回 409，避免兩個分頁互相覆蓋；先寫暫存檔再取代，中斷時不會留下寫到一半的檔案
+- **安全**：每個請求都檢查 `Host` 與 `Origin`，API 需要存取密碼；ChatGPT 的授權只能在本機設定；API key 不會傳回網頁
 
 ## 需求
 
 - Python 3.8+
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 已安裝並登入，`claude` 指令在 PATH 中（沒有的話只能使用 Shell 模式）
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 已安裝並登入，`claude` 指令在 PATH 中。圖形模式與助理一定需要它；沒有的話只能用 Shell 模式，以及 CLI 模式的 GPT
+- 選用：[Codex CLI](https://developers.openai.com/codex/cli)，使用 ChatGPT 時需要
+- 選用：Gemini API key，使用 Gemini 與圖片處理時需要
 
 ## 啟動
 
@@ -88,11 +155,28 @@ powershell -ExecutionPolicy Bypass -File pack.ps1                        # 打�
 - 對方電腦仍需登入 Claude Code（帳號資訊在使用者目錄 `~/.claude`，不在專案內）；API key 要另外設定
 - 不建議用 PyInstaller：agent 是用 shell 執行 `python tools/*.py`，打包成單一 exe 後就沒有 `python` 可以呼叫
 
+## Docker
+
+在 Linux 容器裡執行，只能存取你掛載進去的資料夾：
+
+1. 在主機（不是容器內）執行 `claude setup-token`，取得 Claude 的登入 token
+2. 把 `.env.example` 複製成 `.env`，填入：
+   - `CLAUDE_CODE_OAUTH_TOKEN`：上一步的 token
+   - `CLAUDE_GUI_TOKEN`：網頁的存取密碼；沒填會自動產生，重建容器就會改變
+   - `WORKSPACE_DIR`：要讓 Claude 讀寫的主機資料夾，會掛載成容器裡的 `/workspace`
+3. 執行 `docker compose up -d --build`
+4. 開啟 `http://127.0.0.1:4041/?token=<密碼>`；沒有設定密碼時，用 `docker compose logs` 看完整網址
+
+- Shell 模式是容器裡的 bash，不能執行 Windows 的程式
+- 映像檔沒有安裝 Codex CLI，所以不能使用 ChatGPT
+- Gemini 的 key 用 `.env` 的 `GEMINI_API_KEY` 設定
+- 預設只有這台電腦連得到；要開放區網請修改 `docker-compose.yml` 的 `ports`，並設定 `CLAUDE_GUI_TOKEN`
+
 ## 權限模式
 
 `claude -p` 是非互動模式，無法跳出「是否允許」的確認，所以需要確認的工具會被直接拒絕。請在網頁上方的「權限」選單調整。
 
-Claude 與 GPT 的權限分開記，選單會隨目前執行的 AI 切換；GPT 預設唯讀，它的三個選項見「ChatGPT」一節。以下是 Claude 的選項：
+Claude 與 GPT 的權限分開記，選單會隨目前執行的 AI 切換；GPT 預設唯讀，它的三個選項見 [ChatGPT](#chatgptapi-或訂閱) 一節。以下是 Claude 的選項：
 
 | 模式 | 效果 |
 |---|---|
@@ -153,7 +237,7 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 
 ```
 中繼選出 agent → 提出方案（先不改檔）
-      → 請其他 AI 審查→ 結果傳回，由主要 agent 決定怎麼修改
+      → 請其他 AI 審查 → 結果傳回，由主要 agent 決定怎麼修改
       → 還沒同意就修改後再送審（程式開發最多 3 次，其他 agent 只審查一次）
       → 動手並測試 → 回覆附上「討論結果」
 ```
@@ -180,8 +264,6 @@ Gemini 用在「AI 討論」和圖形模式的「✨ Gemini」agent（純聊天�
 
 完整步驟與常見問題見 [docs/gemini-setup.md](docs/gemini-setup.md)。
 
-測試：`python tests/test_gemini.py`、`python tests/test_graph.py`、`python tests/test_codex.py`、`python tests/test_discuss.py`、`python tests/test_ui.py`（使用模擬伺服器，不需要 key）。測試目標見 [docs/test-goals.md](docs/test-goals.md)。
-
 ## ChatGPT（API 或訂閱）
 
 CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主要 agent 時，都透過官方 [Codex CLI](https://developers.openai.com/codex/cli) 在對話目錄執行，可以讀檔、改檔。
@@ -202,8 +284,6 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
 - 兩種方式不會自動切換。訂閱額度用完只會提示，不會改用 API 計費
 - 授權只能在執行伺服器的電腦上設定；訂閱模式也只有這台電腦的瀏覽器可以使用
 
-修改清單與待辦見 [docs/changes.md](docs/changes.md)。
-
 ## 圖片處理 agent (Gemini)
 
 圖形模式裡的「🎨 圖片處理」agent 會透過 `tools/gemini.py` 呼叫 Google Gemini 來生成圖片、修改圖片或看圖回答問題，生成的圖片存在 `uploads/` 並直接顯示在對話裡。
@@ -221,42 +301,48 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
 
 > 使用這些功能時，問題和附上的圖片會送到 Google 或 OpenAI 的伺服器，請勿傳送機密資料。
 
+## 助理（今日摘要）
+
+按右側 🧰 工具面板的「今日摘要」，會依你寫的內容（email、天氣、JIRA issue…）整理好顯示在彈出視窗。每個主題（輸出的 `##` 標題）一個分類標籤，每天第一次打開會自動整理。
+
+- 只有搜尋類工具，不能改檔或執行指令；WebFetch 只允許天氣 API
+- Gmail、JIRA 等連接器預設停用。要開放時：
+  1. 管理者在一般 Claude Code 的 `/mcp` 檢查連接器，確認工具是唯讀的
+  2. 把完整的 `mcp__伺服器__工具` 名稱加入 `server.py` 的 `ASSISTANT_READONLY` 集合，再重啟伺服器
+  3. 使用者在 claude.ai 授權連接器，並在助理設定裡逐項同意
+
 ## 資料存放位置
 
 | 資料 | 位置 |
 |---|---|
 | GUI 對話紀錄 | `history/<chat_id>.json` |
-| 上傳的圖片與檔案 | `uploads/` |
+| 助理的設定與上次的摘要 | `history/assistant/assistant.json` |
+| 上傳與生成的圖片、檔案 | `uploads/` |
 | Claude 的 session（實際上下文） | `~/.claude/projects/<工作目錄>/<session_id>.jsonl` |
-| 介面設定（模式、權限、模型、新對話的預設目錄） | 瀏覽器 localStorage |
+| Codex 的 session 與 ChatGPT 登入 | 由 Codex CLI 自己管理 |
+| 存取密碼 | `gui_token.txt`（自動產生時） |
+| API key | `gemini_key.txt`、`openai_key.txt`（明文） |
+| ChatGPT 的授權方式 | `openai_settings.json` |
+| 介面設定（模式、權限、模型、新對話的預設目錄）與存取密碼 | 瀏覽器 localStorage |
 
-`history/` 和 `uploads/` 已列在 `.gitignore`，不會被提交。舊版存在瀏覽器 localStorage 的對話，第一次開啟新版網頁時會自動搬到 `history/`。
+以上在專案目錄裡的檔案都已列在 `.gitignore`，不會被提交。舊版存在瀏覽器 localStorage 的對話，第一次開啟新版網頁時會自動搬到 `history/`。
 
-## 架構
-
-```
-瀏覽器 (static/index.html)
-   │  fetch POST /api/chat          ▲  SSE 串流 (data: {...})
-   ▼                                │
-server.py  (ThreadingHTTPServer)
-   │  subprocess
-   ├─ claude -p --output-format stream-json ...   (CLI 模式選 Claude；圖形模式會先多跑一次主要 agent)
-   ├─ codex exec --json ...                       (ChatGPT)
-   └─ powershell -Command ... / bash -lc ...       (Shell 模式)
-```
-
-### API
+## API
 
 | 方法 | 路徑 | 說明 |
 |---|---|---|
-| GET | `/api/config` | 預設工作目錄、claude 路徑、平台 |
+| GET | `/api/config` | 預設工作目錄、claude 路徑、平台、API 版本、程式更新後是否需要重啟 |
 | GET / POST | `/api/assistant` | 助理的設定（`prompt`、`allowed_tools`）與上次的摘要，存在 `history/assistant/` |
 | GET | `/api/agents` | agent 清單（讀自 `agents.json`） |
+| GET | `/api/models?ai=claude` | 模型清單；`ai` 可以是 `claude` 或 `gpt` |
 | GET | `/api/usage` | Claude 用量，快取 60 秒；`?refresh=1` 強制更新 |
 | GET | `/api/gemini` | Gemini 是否已設定 key、可用模型（不會回傳 key） |
 | POST | `/api/gemini/key` | 驗證並儲存 Gemini API key；空字串 = 移除 |
 | GET | `/api/openai` | ChatGPT 的授權方式與狀態（不會回傳 key 或憑證）；`?refresh=1` 重新檢查登入 |
 | POST | `/api/openai/{key,mode,login,cancel}` | 設定 key、切換授權方式、開始 / 取消登入（只限本機） |
+| GET | `/api/plugins/search?q=名稱` | 搜尋 plugin；`&refresh=1` 先更新 marketplace |
+| GET | `/api/plugins/installed` | 已安裝的 plugin |
+| POST | `/api/plugins/{install,uninstall,enable,disable}` | 管理 plugin；安裝前需要確認指令時會回傳 `needs_consent` |
 | POST | `/api/chat` | 執行一輪對話 / 指令，回傳 SSE 串流 |
 | POST | `/api/stop` | 停止執行中的 run |
 | POST | `/api/upload` | 上傳圖片或任何檔案（base64 data URL，上限 20MB） |
@@ -269,20 +355,39 @@ server.py  (ThreadingHTTPServer)
 ## 專案結構
 
 ```
-server.py           後端伺服器
-openai_codex.py     ChatGPT（授權設定、執行 Codex CLI）
+server.py           後端伺服器（API、執行 CLI、中繼分派、對話存檔）
+openai_codex.py     ChatGPT（授權設定、執行 Codex CLI、轉換事件格式）
 providers.py        Gemini 聊天（API key、模型清單、串流）
-tests/              自動測試
 static/index.html   前端介面
 agents.json         圖形模式的 agent 定義
-tools/ai_mcp.py     AI 討論的 MCP server（請 ChatGPT、Gemini 審查方案）
+tools/ai_mcp.py     AI 討論的 MCP server（請 Claude、ChatGPT、Gemini 審查方案）
 tools/gemini.py     呼叫 Gemini（問答、看圖、生圖）
 tools/openai_chat.py  呼叫 OpenAI（問答、看圖、生圖）
+tests/              自動測試
+docs/               說明文件與截圖
 start.bat           Windows 啟動腳本
 setup_portable.ps1  下載可攜版 Python 到 runtime/
 pack.ps1            打包成 zip
+Dockerfile          Docker 映像檔
+docker-compose.yml  Docker 啟動設定
+.env.example        Docker 環境變數範本
 runtime/            可攜版執行環境（自動建立，不提交）
 dist/               打包輸出（自動建立，不提交）
 history/            對話紀錄（自動建立，不提交）
 uploads/            上傳的圖片與檔案（自動建立，不提交）
 ```
+
+## 測試
+
+```bash
+python -m unittest discover -s tests                       # 全部
+python -m unittest discover -s tests -p test_graph.py      # 只跑一個檔案
+```
+
+使用模擬的伺服器與 CLI，不需要 API key，也不花額度。`test_ui.py` 會用無頭 Edge 或 Chrome 操作網頁，約需 3 分鐘；找不到瀏覽器時會略過部分測試。
+
+## 其他文件
+
+- [docs/gemini-setup.md](docs/gemini-setup.md)：Gemini 設定步驟與常見問題
+- [docs/changes.md](docs/changes.md)：修改清單與待辦
+- [docs/test-goals.md](docs/test-goals.md)：測試目標與結果
