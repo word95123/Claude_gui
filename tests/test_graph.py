@@ -32,6 +32,9 @@ if "路由器" in text:
                      ("QUOTA", pick("quota", "cl")), ("SLOW", pick("slow", "cl")), ("LIST", text), ("ECHO", json.dumps({"agent": "cl", "task": json.dumps(text)})), ("BAD", "??")):
         if key in msg:
             out({"result": res, "total_cost_usd": 0}); break
+elif "請預測使用者" in text:
+    ok = sys.argv[sys.argv.index("--tools") + 1] == "" and all(x in sys.argv for x in ("--no-session-persistence", "--safe-mode", "--strict-mcp-config", "haiku"))
+    out({"result": "NONE" if "THANKS" in text else "「幫我補上測試」\n多餘的說明", "is_error": "BROKEN" in text or not ok})
 else:
     time.sleep(20 if "SLOW" in text else 1)
     out({"type": "assistant", "session_id": "abcdef12-1", "message": {"id": "m", "content": [{"type": "text", "text": "CLAUDE-REPLY"}]}})
@@ -158,6 +161,14 @@ class GraphTest(unittest.TestCase):
             server.CLAUDE = old
             server.MODELS_CACHE.clear()
         self.assertEqual(call("/api/models?ai=x")[0], 400)
+
+    def test_suggest(self):
+        ask = lambda reply: call("/api/suggest", {"user": "100% {x}", "reply": reply})
+        self.assertEqual(json.loads(ask("改好了")[1]), {"text": "幫我補上測試"})
+        self.assertEqual(json.loads(ask("THANKS")[1]), {"text": ""})
+        self.assertEqual(ask("BROKEN")[0], 502)
+        self.assertEqual(ask(" ")[0], 400)
+        self.assertEqual(ask([])[0], 400)
 
     def test_stop_all(self):
         out = []

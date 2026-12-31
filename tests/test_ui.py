@@ -290,6 +290,46 @@ for(const w of [1700,1340,1100,1000,800,640,380]){
   ok(w+' 輸入框工具列沒有超出或重疊',bar.scrollWidth<=bar.clientWidth&&bk.every((b,i)=>!i||b.left>=bk[i-1].right-1),bar.scrollWidth+' / '+bar.clientWidth);
 }
 """
+# 下一步建議：預設關閉，開啟後顯示在輸入框，按 Tab 採用
+SUGGEST = r"""
+await W(()=>GEM.configured&&node('cl')&&document.activeElement===inp);
+let n=0;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/suggest')n++;return of(u,o)};
+const TIP='幫我補上測試',tg=$('#tipToggle'),btn=$('#useTip'),tab_=()=>{const e=new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true});inp.dispatchEvent(e);return e.defaultPrevented};
+await go('OLD 1');ok('預設關閉，不會多花用量',!tg.checked&&n===0&&btn.hidden&&!tab_());
+tg.click();ok('開關會記住',JSON.parse(localStorage.cg_settings).suggest===true);
+await go('OLD 2');await W(()=>inp.placeholder===TIP);const c=cur();
+ok('顯示建議但沒有填入',n===1&&inp.value===''&&!btn.hidden&&$('#send').disabled);
+inp.value='x';inp.dispatchEvent(new Event('input'));ok('自己輸入時 Tab 不會蓋掉',btn.hidden&&!tab_()&&inp.value==='x');
+inp.value='';inp.dispatchEvent(new Event('input'));ok('清空後建議還在',!btn.hidden);
+$('#newChat').click();ok('其他對話不顯示',inp.placeholder!==TIP&&btn.hidden);
+await openChat(c);ok('切回來還在',inp.placeholder===TIP);
+ok('Tab 採用',tab_()&&inp.value===TIP&&btn.hidden&&!$('#send').disabled);
+inp.value='';inp.dispatchEvent(new Event('input'));await go('QUOTA');ok('部分失敗不建議',n===1);
+const slow=go('SLOW');await W(()=>G.agents.slow==='replying');await stop();await slow;
+ok('停止不建議',n===1);
+await go('OLD BROKEN');ok('建議失敗不影響回答',n===2&&btn.hidden&&!running);
+settings.mode='claude';
+let release, payload;
+window.fetch=(u,o)=>u==='/api/suggest'?new Promise(resolve=>{
+  payload=JSON.parse(o.body);release=()=>resolve(new Response(JSON.stringify({text:TIP})));
+}):of(u,o);
+for(const model of ['', 'gpt:test', 'gemini:test']){
+  const am={parts:[{kind:'text',text:'answer'},{kind:'text',parent:'child',text:'private'},{kind:'tool',text:'tool'}]};
+  const chat={id:uid(),mode:'claude',messages:[am],gpt:isGpt(model)?model:'',gemini:isGem(model)?model:''};
+  store.chats.push(chat); setCurrent(chat.id);settings.model=model;
+  nextTip=null;release=null;
+  const work=suggestNext(chat,'question',am,tipEpoch);
+  ok(famOf(model)+' 只送當輪文字',!!release&&payload.user==='question'&&payload.reply==='answer');
+  release();await work;ok('收到建議',tipText()===TIP);
+  nextTip=null;
+  const late=suggestNext(chat,'question',am,tipEpoch);
+  setCurrent(null);release();await late;ok('切換後忽略延遲建議',!nextTip);
+}
+window.fetch=of;
+tg.click();ok('關閉就消失',inp.placeholder!==TIP&&btn.hidden);
+settings.mode='shell';applySettings();ok('Shell 模式沒有開關',$('#tipSw').offsetWidth===0);
+"""
+
 # AI 討論：開關、審查結果的顯示
 DISCUSS = r"""
 await W(()=>GEM.configured&&!GPT.problem&&document.activeElement===inp);openPanel('mcp');
@@ -393,6 +433,11 @@ class UiTest(unittest.TestCase):
 
     def test_topbar_is_one_row(self):
         self.check(run_page(TOPBAR))
+
+    def test_suggest(self):
+        with open(providers.KEY_FILE, "w") as f:
+            f.write(base.GOOD)
+        self.check(run_page(SUGGEST))
 
     def test_discuss(self):
         with open(providers.KEY_FILE, "w") as f:
