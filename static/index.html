@@ -183,9 +183,15 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 #srvWarn{padding:8px 14px;font-size:13px;color:var(--err);background:var(--tool);border-bottom:1px solid var(--err)}
 #srvWarn[hidden]{display:none}
 .pi button{position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer;font-size:12px;line-height:20px;padding:0}
+#tipSw{display:flex;align-items:center;gap:4px;flex:none;font-size:13px;cursor:pointer}
+#tipSw .sw{width:28px;height:16px}
+#tipSw .sw span:before{width:12px;height:12px}
+#tipSw .sw input:checked+span:before{transform:translateX(12px)}
+#tipSw:focus-within .sw{outline:2px solid var(--accent);outline-offset:2px;border-radius:999px}
+#useTip[hidden]{display:none}
 #input{width:100%;border:0;outline:0;resize:none;background:transparent;max-height:40vh;min-height:26px;padding:4px 2px}
 #bar{display:flex;align-items:center;gap:6px;margin-top:4px}
-#bar .grow{flex:1}
+#bar .grow{flex:1;min-width:0;overflow:hidden;display:flex;justify-content:flex-end}
 #send{width:34px;height:34px;border-radius:10px;border:0;background:var(--accent);color:#fff;cursor:pointer;font-size:17px}
 #send:hover{background:var(--accent-h)}
 #send:disabled{opacity:.4;cursor:default}
@@ -424,7 +430,8 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
           <input type="file" id="file" multiple hidden>
           <button class="modechip" id="modeChip"></button>
           <span id="modelField"><select id="model" title="模型" aria-label="模型"><optgroup id="claudeModels" label="Claude"></optgroup><optgroup id="gptModels" label="ChatGPT"></optgroup><optgroup id="gemModels" label="Gemini"></optgroup></select><button id="modelBtn" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu"></button></span>
-          <div class="grow"></div>
+          <div class="grow"><button class="modechip" id="useTip" title="把建議填入輸入框" hidden>Tab 採用</button></div>
+          <label id="tipSw" title="下一步建議：回答完成後，在輸入框顯示建議的下一則訊息，按 Tab 採用。每次額外呼叫 Claude Haiku，包含 GPT、Gemini、圖形模式的當輪問答文字也會送給 Claude">💡<span class="sw"><input type="checkbox" id="tipToggle" aria-label="下一步建議"><span></span></span></label>
           <button id="send" title="送出 (Enter)">↑</button>
         </div>
       </div>
@@ -568,6 +575,9 @@ function runsFull(){
   alert(`最多同時執行 ${MAX_RUNS} 個對話 (包含助理)，請等其中一個完成或先停止`);
   return true;
 }
+// 下一步建議：每個對話各記一則；baseHint：沒有建議時輸入框的提示文字；tipEpoch：切換開關後，還在等的建議作廢
+const tips = new Map();    // chatId -> 建議的文字
+let baseHint = '', canSuggest = false, tipEpoch = 0;
 const saveSettings = () => localStorage.setItem('cg_settings', JSON.stringify(settings));
 const cur = () => store.chats.find(c => c.id === store.current);
 // 每個對話有自己的工作目錄 (c.cwd)；settings.cwd 是新對話的預設值，舊對話沒有設定時也用它
@@ -865,6 +875,42 @@ $('#msgs').addEventListener('click', e => {
   inp.value = `[${b.dataset.topic}] ` + rest;
   autosize(); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
 });
+// ---------- 下一步建議 ----------
+// 回答完成後請伺服器預測下一則訊息，用灰字顯示在空的輸入框，按 Tab (或旁邊的按鈕) 才會填入
+function tipText(){
+  const c = cur(), mode = settings.mode || 'claude';
+  if (!settings.suggest || !c || !tips.has(c.id) || curRun()) return '';
+  return c.mode === mode && (mode !== 'claude' || chatFam(c) === famOf(curModel())) ? tips.get(c.id) : '';   // 換了模式或 AI，送出會開新對話，不適用
+}
+function renderTip(){
+  const i = $('#input'), t = tipText();
+  i.placeholder = t || baseHint;
+  $('#useTip').hidden = !t || !!i.value;
+  i.style.height = 'auto'; if (t || i.value) i.style.height = i.scrollHeight + 'px';   // 建議可能不只一行
+}
+function useTip(){
+  const i = $('#input'), t = tipText();
+  if (!t || i.value) return false;
+  i.value = t; i.dispatchEvent(new Event('input')); i.focus();
+  return true;
+}
+async function suggestNext(c, user, am){
+  const epoch = tipEpoch, current = () => canSuggest && settings.suggest && epoch === tipEpoch &&
+    !curRun() && cur() === c && !inp.value && c.messages.at(-1) === am &&
+    c.mode !== 'shell' && c.mode === (settings.mode || 'claude') &&
+    (c.mode !== 'claude' || chatFam(c) === famOf(curModel()));
+  if (!current() || am.parts.some(p => p.kind === 'error' || p.failed ||
+      p.agents?.some(a => a.state !== 'done'))) return;
+  const reply = replyText(am.parts.filter(p => !p.parent));
+  if (!reply.trim()) return;
+  try {
+    const {text} = await apiJson('/api/suggest', {method:'POST', body:JSON.stringify({user, reply})});
+    if (text && current()){ tips.set(c.id, text); renderTip(); }
+  } catch(e){
+    if (current()) console.warn('無法產生下一步建議', e.message);
+  }
+}
+
 function renderChat(){
   const c = cur(); const box = $('#msgs'); box.innerHTML = '';
   if (c && !c.messages){
@@ -872,7 +918,7 @@ function renderChat(){
   } else if (!c || !c.messages.length){
     box.innerHTML = `<div class="empty"><h1>今天想做什麼？</h1><div>文字或圖片會送到這台電腦的 command line 執行<br>工作目錄：${esc(chatCwd(c))}</div><div class="topics">${TOPICS.map(t => `<button class="topic" data-topic="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`;
   } else c.messages.forEach(m => { const e = msgEl(m); m._el = e; box.appendChild(e); });
-  renderCwd(); renderSkillBar(); renderList(); scrollDown(true); graphFromChat();
+  renderCwd(); renderSkillBar(); renderList(); renderTip(); scrollDown(true); graphFromChat();
 }
 // ---------- 工作目錄 ----------
 function renderCwd(){
@@ -1070,6 +1116,8 @@ function applySettings(){
     : gr ? (ta ? `直接對 ${ta.icon || ''} ${ta.name} 說…` : '輸入訊息，會自動分派給適合的 agent…')
     : switching ? `送出後會開新對話 (${fam} 看不到目前這個對話的內容)…`
     : gem ? '跟 Gemini 聊天，可附圖片或文字檔…' : fam === 'ChatGPT' ? '請 GPT 回答，或在對話目錄處理檔案… (/help 看指令)' : '輸入訊息，或貼上 / 拖曳圖片、檔案…';
+  baseHint = $('#input').placeholder;
+  $('#tipSw').style.display = sh || !canSuggest ? 'none' : ''; $('#tipToggle').checked = !!settings.suggest; renderTip();
   $('#graphToggle').checked = gr;
   const talk = settings.discuss !== false, who = discussWho();
   $('#discussToggle').checked = talk; $('#discussCard').classList.toggle('on', talk);
@@ -1926,8 +1974,11 @@ window.addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('#box').
 // ---------- composer ----------
 const inp = $('#input');
 const autosize = () => { inp.style.height = 'auto'; inp.style.height = inp.scrollHeight + 'px'; };
-inp.addEventListener('input', () => { autosize(); updateSend(); });
+inp.addEventListener('input', () => { autosize(); updateSend(); renderTip(); });
+$('#useTip').onclick = useTip;
+$('#tipToggle').onchange = e => { tipEpoch++; settings.suggest = e.target.checked; if (!settings.suggest) tips.clear(); saveSettings(); renderTip(); };
 inp.addEventListener('keydown', e => {
+  if (e.key === 'Tab' && !e.shiftKey && !e.isComposing && useTip()){ e.preventDefault(); return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); if (!curRun()) send(); }
 });
 function updateSend(){
@@ -1940,6 +1991,7 @@ $('#send').onclick = () => curRun() ? stop() : send();
 
 async function stop(){   // 只停止目前顯示的對話
   const r = curRun(); if (!r) return;
+  r.stopRequested = true;
   await fetch('/api/stop', {method:'POST', headers:H, body: JSON.stringify({run_id: r.runId})}).catch(()=>{});
   setTimeout(() => { if (runs.get(r.chatId) === r) r.ctrl.abort(); }, 1000);   // 通常伺服器會自己送完結束事件，沒有才強制中斷
 }
@@ -1994,11 +2046,13 @@ async function send(){
   c.messages.push(um, am);
   draft.text = ''; draft.files = [];   // 換模式時會開新對話，原本對話的草稿也要清掉
   inp.value = ''; autosize(); renderPending();
+  tips.delete(c.id);
   saveChat(c); renderChat();
 
   const runId = uid() + uid();
   const ctrl = new AbortController();
-  runs.set(c.id, {runId, ctrl, chatId: c.id}); updateSend();
+  const run = {runId, ctrl, chatId: c.id};
+  runs.set(c.id, run); updateSend();
   const st = {textByMsg: {}, deltaMsgs: new Set(), curText: null, tools: {}, term: null};
   try {
     const res = await fetch('/api/chat', {method:'POST', headers:H, signal: ctrl.signal, body: JSON.stringify({
@@ -2015,6 +2069,7 @@ async function send(){
       throw new Error(j.error || ('HTTP ' + res.status));
     }
     await readEvents(res, ev => handle(ev, c, am, st), () => updateMsg(am));
+    run.complete = st.exitCode === 0 && !st.failed && !st.stopped;
   } catch(e){
     if (e.name === 'AbortError'){ if (!st.stopped) am.parts.push({kind:'meta', text:'⏹ 已停止'}); }
     else am.parts.push({kind:'error', text: String(e.message || e)});
@@ -2026,10 +2081,12 @@ async function send(){
   updateMsg(am);   // 只更新這則回應；整頁重畫會打斷正在往上看的人
   await saveChat(c); renderList(); applySettings();
   graphFromChat();
+  if (run.complete && !run.stopRequested) suggestNext(c, text, am);
 }
 
 function handle(ev, c, am, st){
   const shown = c.id === store.current;   // 背景執行的對話只更新紀錄，不動畫面上的關係圖
+  if (ev.type === 'exit') st.exitCode = ev.code;
   if (ev.type === 'output'){
     if (!st.term){ st.term = {kind:'term', text:''}; am.parts.push(st.term); }
     st.term.text += ev.text; return;
@@ -2300,6 +2357,7 @@ function askToken(){
     const r = await fetch(withTok('/api/config'), {headers:H});
     if (r.status === 401){ askToken(); return; }
     const cfg = await r.json();
+    canSuggest = !!cfg.suggest;
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude && famOf(curModel()) === 'Claude'){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒

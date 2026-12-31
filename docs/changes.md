@@ -15,6 +15,12 @@
 | `server.py`、`tools/ai_mcp.py` | 把選的模型傳給審查者；名稱不合法就回報錯誤，不能用時顯示無法參與，不自動換；API 版本 22（需重啟伺服器） |
 | 測試 | 擴充 `tests/test_discuss.py`、`tests/test_ui.py` |
 
+## 2026-12-31：下一步建議
+
+- 輸入框下方的 💡 預設關閉，設定會保存在瀏覽器。灰字建議可按 Tab 或點按鈕填入，不會送出。
+- Claude、GPT、Gemini 和圖形模式完成後，開啟此功能會額外把當輪問題及回覆文字交給 Claude Haiku。Shell、停止和失敗時略過。
+- 新增 `POST /api/suggest`，停用工具、外部 MCP 和工作階段保存。重啟伺服器後由設定 API 的 `suggest` 欄位控制是否顯示開關。
+
 ## 2026-12-30：拿掉關係圖下方的 ChatGPT agent
 
 | 項目 | 內容 |
