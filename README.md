@@ -36,7 +36,7 @@
 - 可隨時停止執行中的指令（會結束整個行程樹）
 - 支援深色模式
 - **主題標籤**：新對話畫面可點選主題（LAN、LED、AVSystem…），自動在訊息前加上 `[主題]`
-- **助理**：右側 🧰 工具面板的「今日摘要」，依你寫的內容（email、天氣、JIRA issue…）整理好顯示在彈出視窗，每個主題（輸出的 `##` 標題）一個分類標籤；每天第一次打開會自動整理。只有搜尋類工具，連接器的工具要逐一同意才會使用；email、JIRA 要先在 claude.ai 授權連接器
+- **助理**：右側 🧰 工具面板的「今日摘要」，依你寫的內容（email、天氣、JIRA issue…）整理好顯示在彈出視窗，每個主題（輸出的 `##` 標題）一個分類標籤；每天第一次打開會自動整理。只有搜尋類工具，連接器的工具要逐一同意才會使用；Gmail、JIRA 預設停用。管理者可從一般 Claude Code 的 /mcp 檢查連接器，確認工具唯讀後把完整的 mcp__伺服器__工具名稱加入 server.py 的 ASSISTANT_READONLY 集合並重啟。使用者仍需在 claude.ai 授權並逐項同意。WebFetch 只允許天氣 API
 - **Claude 用量**：右側 🧰 工具面板顯示 `/usage` 的額度（目前工作階段、本週），開啟面板與每次執行完會自動更新
 
 ## 需求
@@ -84,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File pack.ps1                        # 打�
 ```
 
 - `start.bat` 偵測到 `runtime\` 時會把它放到 PATH 最前面，所以 server 本身、agent 呼叫的 `python tools/...`、`claude` 都會用目錄內的版本
-- 打包預設**排除** `history/`、`uploads/`、API key 檔、`.git`；要連對話紀錄一起帶走加 `-IncludeData`
+- 打包預設**排除** `workspace/`、`history/`、`uploads/`、API key 檔、`.git`；要連對話紀錄一起帶走加 `-IncludeData`
 - 對方電腦仍需登入 Claude Code（帳號資訊在使用者目錄 `~/.claude`，不在專案內）；API key 要另外設定
 - 不建議用 PyInstaller：agent 是用 shell 執行 `python tools/*.py`，打包成單一 exe 後就沒有 `python` 可以呼叫
 
@@ -159,6 +159,7 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 ```
 
 - **開關**：右上角 MCP 圖示的「💬 AI 討論」，預設開啟。下面可勾選要參與的 AI（預設全部），勾選會記住；尚未設定的無法勾選。沒有 AI 可參與時由主要 agent 自己完成
+- **審查模型**：每個審查者旁的選單可各自選模型，會記住，不影響主要 agent 與 Gemini 聊天；沒選就用預設。審查卡片與關係圖的說明會標出模型。選的模型不能用時顯示「無法參與」，不會自動換成別的
 - **範圍**：圖形模式中 `discuss` 為 `true` 的 agent（預設是程式開發、文件撰寫、資料分析）。簡單問答與例行操作（如 commit）不會討論；同時分派給多個 agent 時也不討論
 - **次數**：每個 AI 分開計算，以一則訊息為單位；已同意、無法參與或到達上限就不再審查，仍不同意時由主要 agent 決定。次數在 `agents.json` 的 `discuss_rounds` 調整；次數越多，花的時間和用量越多
 - **底層路徑**：「對話對象」旁的 ⓘ 小圖示，點開可看用了哪些工具與 subagent；平常收起，執行中變黃、有失敗變紅
@@ -260,8 +261,8 @@ server.py  (ThreadingHTTPServer)
 | POST | `/api/stop` | 停止執行中的 run |
 | POST | `/api/upload` | 上傳圖片或任何檔案（base64 data URL，上限 20MB） |
 | GET | `/api/chats` | 對話列表 |
-| GET / PUT / DELETE | `/api/chats/<id>` | 讀取 / 儲存 / 刪除對話 |
-| POST | `/api/chats/<id>/meta` | 修改對話的名稱、描述、工作目錄（`title` / `description` / `cwd`，只更新有送的欄位） |
+| GET / PUT / DELETE | `/api/chats/<id>` | 讀取 / 儲存 / 刪除對話。建立時省略 revision，更新時在 JSON 帶入讀取時的 revision，刪除用 ?revision=版本號。版本衝突回 409 |
+| POST | `/api/chats/<id>/meta` | 修改對話的名稱、描述、工作目錄（`title` / `description` / `cwd`，只更新有送的欄位，既有對話必須帶 revision，成功後使用回傳的新版本） |
 | POST | `/api/cwd` | 檢查目錄是否存在；帶 `create: true` 會建立 |
 | GET | `/uploads/<name>` | 讀取上傳的檔案（圖片直接顯示，其他檔案一律以下載方式回傳） |
 

@@ -1,7 +1,7 @@
 """把 Claude、ChatGPT (Codex)、Gemini 變成 MCP 工具，讓主要 agent 把方案交給其他 AI 審查。只用 Python 標準函式庫。
 
 由 server.py 在圖形模式自動掛給執行工作的 Claude 或 Codex，用 stdin / stdout 傳 JSON-RPC (一行一則)：
-  python tools/ai_mcp.py --cwd 工作目錄 --ai claude,gpt,gemini [--claude 執行檔] [--gpt-model 名稱] [--gemini-model 名稱] [--rounds 次數]
+  python tools/ai_mcp.py --cwd 工作目錄 --ai claude,gpt,gemini [--claude 執行檔] [--claude-model 名稱] [--gpt-model 名稱] [--gemini-model 名稱] [--rounds 次數]
 
 - GPT 用唯讀沙箱、Claude 只有讀檔工具：可以自己讀工作目錄的檔案來查證，不能改檔。
 - 審查者的權限固定，不會跟著執行工作的 AI 變；也不載入使用者另外裝的 MCP 與 hooks。
@@ -83,7 +83,8 @@ class Reviewers:
             over = "已經同意了，不用再審查" if AGREED.match(reply) else \
                 "已經審查 %d 次，到達上限。請根據目前的意見自己決定怎麼修改" % count if count >= self.rounds else ""
         except (openai_codex.CodexError, providers.ProviderError, OSError) as e:
-            return "%s 這次無法參與：%s" % (NAMES[ai], e), True
+            model = self.models.get("claude_model" if ai == "claude" else ai)
+            return "%s%s 這次無法參與：%s" % (NAMES[ai], " (模型 %s)" % model if model else "", e), True
         finally:
             with self.lock:
                 s.update(busy=False, over=over, last=reply)
@@ -110,6 +111,8 @@ class Reviewers:
         # 只給讀檔工具，也不載入其他 MCP、hooks、plugin (--safe-mode)，所以不能改檔、執行指令，也不會再去找別的 AI
         cmd = [self.models.get("claude") or "claude", "-p", "--output-format", "json", "--tools", "Read,Grep,Glob",
                "--strict-mcp-config", "--safe-mode", "--no-session-persistence"]
+        if self.models.get("claude_model"):     # models["claude"] 是執行檔
+            cmd += ["--model", self.models["claude_model"]]
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
         out, err = self.execute(cmd, env, REVIEWER + CAN_READ + text)
         try:
@@ -216,12 +219,13 @@ def main():
     ap.add_argument("--cwd", required=True)
     ap.add_argument("--ai", required=True)
     ap.add_argument("--claude", default="", help="claude 執行檔")
+    ap.add_argument("--claude-model", default="")
     ap.add_argument("--gpt-model", default="")
     ap.add_argument("--gemini-model", default="")
     ap.add_argument("--rounds", type=int, default=1, help="每個 AI 最多審查幾次")
     a = ap.parse_args()
     reviewers = Reviewers(a.cwd, [x for x in a.ai.split(",") if x in NAMES],
-                          {"claude": a.claude, "gpt": a.gpt_model, "gemini": a.gemini_model}, a.rounds)
+                          {"claude": a.claude, "claude_model": a.claude_model, "gpt": a.gpt_model, "gemini": a.gemini_model}, a.rounds)
     lock = threading.Lock()
 
     def work(msg):

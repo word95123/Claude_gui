@@ -11,7 +11,7 @@ $name = 'claude_gui'
 $dist = Join-Path $root 'dist'
 $out = Join-Path $dist ("$name-" + (Get-Date -Format 'yyyyMMdd-HHmm') + '.zip')
 
-$excludeDirs = @('.git', 'dist', '__pycache__', '.claude', '.vscode', '.idea')
+$excludeDirs = @('.git', 'dist', 'workspace', '__pycache__', '.claude', '.vscode', '.idea')
 if (-not $IncludeData) { $excludeDirs += @('history', 'uploads') }
 $excludeFiles = @('gemini_key.txt', 'openai_key.txt', 'openai_settings.json', 'gui_token.txt', '.env', '*.pyc')
 

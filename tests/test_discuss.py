@@ -120,6 +120,25 @@ class DiscussTest(unittest.TestCase):
             self.assertIn("mcp__ai_discuss__ask_" + ai, s["prompt"])
             self.assertNotIn("mcp__ai_discuss__ask_" + other, s["prompt"])
 
+    def test_review_models(self):
+        ev = graph.graph("hi", discuss=True, target_agent="cl", model="opus", discuss_models={"gpt": "gpt-x", "gemini": "gemini-3.8-flash", "claude": "", "other": "-x"})
+        self.assertEqual(graph.route(ev)["discuss_models"], {"gpt": "gpt-x", "gemini": "gemini-3.8-flash"})
+        s = seen()
+        opt = lambda args, name: args[args.index(name) + 1] if name in args else None
+        self.assertEqual((opt(s["cfg"]["args"], "--gpt-model"), opt(s["cfg"]["args"], "--gemini-model")), ("gpt-x", "gemini-3.8-flash"))
+        self.assertEqual(SEEN[-1]["model"], "gemini-3.8-flash")
+        self.assertEqual(opt(s["args"], "--model"), "opus")                      # 執行工作的模型不受影響
+        r = graph.route(graph.graph("hi", discuss=True, target_agent="cl"))      # 沒選：維持預設
+        self.assertEqual(r["discuss_models"], {"gpt": "", "gemini": server.GEMINI_AGENT_MODEL})
+        self.assertIsNone(opt(seen()["cfg"]["args"], "--gpt-model"))
+        graph.graph("hi", discuss=["claude"], target_agent="cl", model="gpt:", discuss_models={"claude": "opus[1m]"})
+        self.assertIn("--claude-model", " ".join(calls()[-1]["args"]))
+        self.assertIn("opus[1m]", " ".join(calls()[-1]["args"]))
+        for bad in ("-x", "a b", "a;b", ["x"], 1, "x" * 200):
+            code, text = graph.call("/api/chat", {"mode": "graph", "message": "hi", "cwd": TMP.name, "discuss_models": {"gpt": bad}})[:2]
+            self.assertEqual(code, 400, bad)
+            self.assertIn("模型名稱不合法", json.loads(text)["error"])
+
     def test_gpt_lead(self):
         kw = dict(model="gpt:gpt-6.1", agent_sessions={"cl": "abcdef12-1111", "cl@gpt": "codex:01a2bbce-e203-7e23-987b-b3ead8a54cb8"})
         ev = graph.graph("hi", discuss=["claude", "gpt", "gemini"], **kw)
@@ -277,6 +296,15 @@ class DiscussTest(unittest.TestCase):
         self.assertIn("--safe-mode", s["args"])                                         # 不載入 hooks、plugin
         self.assertIn("--strict-mcp-config", s["args"])                                 # 不會再去找別的 AI
         self.assertIn("方案P", s["prompt"])
+        self.assertNotIn("--model", s["args"])
+        r = ai_mcp.Reviewers(TMP.name, ["claude"], {"claude": CLAUDE, "claude_model": "haiku"}, 3)
+        text, bad = r.ask("claude", dict(ASK, context="LOGOUT"))
+        self.assertTrue(bad and "模型 haiku" in text, text)
+        with open(os.path.join(TMP.name, "review.json"), encoding="utf-8") as f:
+            args = json.load(f)["args"]
+        self.assertEqual(args[args.index("--model") + 1], "haiku")
+        self.assertNotIn("--fallback-model", args)
+        self.assertTrue(r.ask("claude", dict(ASK, context="again"))[0].startswith(ai_mcp.REFUSED))   # 不能用就不再試
         text, bad = ask(context="LOGOUT")
         self.assertTrue(bad and "Not logged in" in text, text)
 

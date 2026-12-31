@@ -140,7 +140,7 @@ def extract_text(path):
         f.write(text.strip() + "\n")
     return out, None
 
-RUNS = {}            # run_id -> Popen / providers.ApiRun / RunGroup
+RUNS = {}            # run_id -> RunGroup
 RUNS_LOCK = threading.Lock()
 MAX_AGENTS = 4       # 圖形模式一則訊息最多同時分派給幾個 agent
 
@@ -259,8 +259,22 @@ DISCUSS_AGAIN = """每個 AI 最多審查 {n} 次：
 MAX_DISCUSS_ROUNDS = 5
 
 
-def discuss_partners(agents, is_local, want=True, lead="claude"):
-    """目前可以參與討論的 AI：[(代號, 模型)]。模型沿用 agents.json 裡 ChatGPT、Gemini agent 的設定。
+REVIEW_MODEL = re.compile(r"[A-Za-z0-9][\w.\-]{0,99}(\[\w+\])?")   # 不能用 - 開頭，才不會被當成參數
+
+
+def review_models(value):
+    """使用者替審查者選的模型 {代號: 模型}，沒選的不列入。名稱不合法時丟 ValueError，不悄悄改用預設"""
+    out = {}
+    for ai, model in value.items() if isinstance(value, dict) else ():
+        if ai in DISCUSS_NAMES and model not in ("", None):
+            if not isinstance(model, str) or not REVIEW_MODEL.fullmatch(model):
+                raise ValueError("%s 的審查模型名稱不合法" % DISCUSS_NAMES[ai])
+            out[ai] = model
+    return out
+
+
+def discuss_partners(agents, is_local, want=True, lead="claude", models=None):
+    """目前可以參與討論的 AI：[(代號, 模型)]。models：使用者選的模型；沒選就沿用 agents.json 裡 ChatGPT、Gemini agent 的設定，空字串 = CLI 的預設。
     want：使用者選的代號清單；True = 全部 (舊版網頁)；其他值 = 不討論。
     lead：執行工作的 AI (claude / gpt)，不會審查自己"""
     if want is not True and not isinstance(want, list):
@@ -274,7 +288,7 @@ def discuss_partners(agents, is_local, want=True, lead="claude"):
         out.append(("gpt", model("openai")))
     if providers.key_info()[0]:
         out.append(("gemini", model("gemini") or GEMINI_AGENT_MODEL))
-    return [p for p in out if want is True or p[0] in want]
+    return [(ai, (models or {}).get(ai) or model) for ai, model in out if want is True or ai in want]
 
 
 def lead_agents(agents, model):
@@ -375,7 +389,7 @@ def load_token():
 
 
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 21
+API_VERSION = 23
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -400,7 +414,9 @@ def list_chats():
                     c = json.load(f)
             except (OSError, ValueError):
                 continue
-            out.append({"id": fn[:-5], "title": c.get("title") or "", "mode": c.get("mode") or "claude",
+            if not isinstance(c, dict) or not isinstance(c.get("updated", 0), (float, int)):
+                continue
+            out.append({"revision": c.get("revision", 0), "id": fn[:-5], "title": c.get("title") or "", "mode": c.get("mode") or "claude",
                         "updated": c.get("updated") or 0, "description": c.get("description") or "",
                         "cwd": c.get("cwd") or ""})
     out.sort(key=lambda c: c["updated"], reverse=True)
@@ -413,20 +429,52 @@ def read_chat(cid):
         return None
     with HISTORY_LOCK:
         try:
-            with open(p, "rb") as f:
-                return f.read()
-        except OSError:
+            with open(p, encoding="utf-8") as f:
+                chat = json.load(f)
+            if not isinstance(chat, dict) or not isinstance(chat.get("messages"), list):
+                raise ValueError("對話格式錯誤")
+            chat.setdefault("revision", 0)
+            return json.dumps(chat, ensure_ascii=False).encode("utf-8")
+        except FileNotFoundError:
             return None
 
 
-def write_chat(cid, chat):
-    p = chat_path(cid)
-    chat["id"] = cid
-    tmp = p + ".tmp"
+class Conflict(Exception):
+    pass
+
+
+def atomic_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def change_chat(cid, revision, data=None, partial=False):
+    path = chat_path(cid)
+    if revision is not None and (type(revision) is not int or revision < 0):
+        raise ValueError("revision 格式錯誤")
     with HISTORY_LOCK:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(chat, f, ensure_ascii=False)
-        os.replace(tmp, p)
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = json.load(f)
+            if not isinstance(old, dict) or not isinstance(old.get("messages"), list):
+                raise OSError("原對話格式異常")
+            current = old.get("revision", 0)
+            if type(current) is not int or current < 0:
+                raise OSError("原對話版本異常")
+        except FileNotFoundError:
+            old = {"messages": [], "mode": "claude", "updated": int(time.time() * 1000)}
+            current = None
+        if current != revision or (data is None and current is None):
+            raise Conflict("對話已變更或刪除，請保留本機內容後重新載入")
+        if data is None:
+            os.remove(path)
+            return {}
+        chat = dict(old if partial else {}, **data)
+        chat.update(id=cid, revision=(current or 0) + 1)
+        atomic_json(path, chat)
+        return {"revision": chat["revision"]}
 
 
 MAX_TITLE, MAX_DESC = 100, 20000
@@ -438,41 +486,12 @@ def resolve_dir(path):
     return os.path.abspath(os.path.join(CONFIG["cwd"], os.path.expanduser(path))) if path else CONFIG["cwd"]
 
 
-def update_chat_meta(cid, **meta):
-    """只改對話的名稱、描述 (= 這個對話的 skill)、工作目錄，不動訊息內容；對話還沒存過就建立一個空的"""
-    p = chat_path(cid)
-    if not p:
-        return None
-    with HISTORY_LOCK:
-        try:
-            with open(p, encoding="utf-8") as f:
-                chat = json.load(f)
-        except (OSError, ValueError):
-            chat = {"messages": [], "mode": "claude", "updated": int(time.time() * 1000)}
-        chat.update(meta, id=cid)
-        tmp = p + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(chat, f, ensure_ascii=False)
-        os.replace(tmp, p)
-    return chat
-
-
 def skill_prompt(title, description):
     """把對話描述包成附加的系統提示，讓 Claude 每一輪都依照它執行"""
     return ("# 這個對話的 skill (使用者設定)\n"
             "使用者為這個對話設定了下面的任務說明。請把它當作這個對話的 skill：每一則訊息都依照它的目的、"
             "步驟與輸出格式來執行；與使用者當下的明確要求衝突時，以使用者當下的要求為準。\n\n"
             "## 名稱\n%s\n\n## 說明\n%s\n" % (title or "(未命名)", description.strip()))
-
-
-def delete_chat(cid):
-    p = chat_path(cid)
-    with HISTORY_LOCK:
-        try:
-            os.remove(p)
-            return True
-        except OSError:
-            return False
 
 
 # ---------- 助理 (個人化摘要) ----------
@@ -482,7 +501,14 @@ ASSISTANT_LOCK = threading.Lock()
 # 內建工具只給這幾個 (沒有 Bash / 檔案工具)：信件、網頁內容可能夾帶惡意指示，不能讓它動到這台電腦
 ASSISTANT_TOOLS = "WebSearch,WebFetch,ToolSearch"
 # 使用者可以同意的工具；連接器要逐一同意，不接受整個 server (那樣會連寄信、刪除都放行)
-ASSISTANT_ALLOW = re.compile(r"WebSearch|WebFetch|mcp__[\w.\-]+?__[\w.\-]+")
+ASSISTANT_READONLY = frozenset()  # 管理者核准的完整 MCP 唯讀工具名稱
+ASSISTANT_BUSY = threading.Lock()
+
+
+def assistant_tools():
+    return {"WebSearch"} | {t for t in ASSISTANT_READONLY if re.fullmatch(r"mcp__[\w.-]+?__[\w.-]+", t)}
+
+
 # 天氣用網路搜尋常找到舊資料，所以固定放行這個免費、不用帳號的天氣 API (只限這個網域)
 ASSISTANT_WEATHER = "WebFetch(domain:api.open-meteo.com)"
 ASSISTANT_PROMPT = """你是使用者的個人助理。依照下面「使用者想知道的資訊」整理一份摘要，會直接顯示在彈出視窗。
@@ -506,29 +532,39 @@ ASSISTANT_PROMPT = """你是使用者的個人助理。依照下面「使用者�
 """
 
 
-def load_assistant():
+def assistant_data():
     try:
         with open(ASSISTANT_FILE, encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        d = {}
-    if not isinstance(d, dict):
-        d = {}
-    tools = d.get("allowed_tools")
+            data = json.load(f)
+    except FileNotFoundError:
+        data = {}
+    except ValueError as e:
+        raise OSError("助理設定損壞") from e
+    if not isinstance(data, dict):
+        raise OSError("助理設定格式錯誤")
+    data.setdefault("allowed_tools", ["WebSearch"])
+    if not isinstance(data["allowed_tools"], list):
+        raise OSError("工具清單格式錯誤")
+    return data
+
+
+def load_assistant():
+    d = assistant_data()
+    approved = assistant_tools()
     return {"prompt": str(d.get("prompt") or ""), "last": d.get("last"),
-            "allowed_tools": [t for t in tools if isinstance(t, str) and ASSISTANT_ALLOW.fullmatch(t)]
-            if isinstance(tools, list) else ["WebSearch"]}
+            "approved": sorted(approved),
+            "allowed_tools": [t for t in d["allowed_tools"] if isinstance(t, str) and t in approved]}
 
 
 def update_assistant(**changes):
     with ASSISTANT_LOCK:
-        d = dict(load_assistant(), **changes)
+        d = assistant_data()
+        if any(k != "last" and d.get(k) != v for k, v in changes.items()):
+            d.pop("last", None)
+        d.update(changes)
         os.makedirs(os.path.dirname(ASSISTANT_FILE), exist_ok=True)
-        tmp = ASSISTANT_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, ASSISTANT_FILE)
-    return d
+        atomic_json(ASSISTANT_FILE, d)
+        return load_assistant()
 
 
 # ---------- Claude 用量 (/usage) ----------
@@ -1106,9 +1142,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_UPLOAD * 2:
+        if not 0 <= n <= MAX_UPLOAD * 2:
             raise ValueError("payload too large")
-        return json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        if not isinstance(body, dict):
+            raise ValueError("需要 JSON 物件")
+        for k in ("message", "cwd", "mode", "title", "description", "prompt", "model", "data", "permission_mode", "target_agent"):
+            if k in body and not isinstance(body[k], str):
+                raise ValueError(k + " 必須是字串")
+        for k in ("files", "images"):
+            if k in body and (not isinstance(body[k], list) or not all(isinstance(v, str) for v in body[k])):
+                raise ValueError(k + " 必須是字串陣列")
+        if "run_id" in body:
+            rid = body["run_id"]
+            if not isinstance(rid, str) or not rid.strip() or len(rid) > 128:
+                raise ValueError("run_id 格式錯誤")
+        return body
 
     def _sse_start(self):
         self._sse_lock = threading.Lock()   # 圖形模式有多條執行緒同時寫
@@ -1148,7 +1197,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, load_agents())
         if path == "/api/assistant":
             with ASSISTANT_LOCK:
-                return self._json(200, load_assistant())
+                try:
+                    return self._json(200, load_assistant())
+                except OSError as e:
+                    return self._json(500, {"error": str(e)})
         if path == "/api/gemini":
             return self._json(200, self._gemini_status())
         if path == "/api/openai":   # ?refresh=1：重新檢查登入狀態
@@ -1171,7 +1223,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/plugins/installed":
             return self._json(200, plugin_list())
         if path.startswith("/api/chats/"):
-            data = read_chat(path[len("/api/chats/"):])
+            try:
+                data = read_chat(path[len("/api/chats/"):])
+            except (OSError, ValueError):
+                return self._json(500, {"error": "讀取對話失敗，請檢查檔案"})
             if data is None:
                 return self._json(404, {"error": "找不到對話"})
             self.send_response(200)
@@ -1198,14 +1253,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/upload":
             return self.upload(body)
         if path == "/api/stop":
+            if not body.get("run_id"):
+                return self._json(400, {"error": "需要 run_id"})
             with RUNS_LOCK:
                 proc = RUNS.get(body.get("run_id"))
             if proc:
                 kill_tree(proc)
             return self._json(200, {"ok": bool(proc)})
         if path == "/api/chat":
-            self._tmp_files = []
-            return self.chat(body)
+            if body.get("mode", "claude") not in ("claude", "shell", "graph", "assistant"):
+                return self._json(400, {"error": "無效的對話模式"})
+            return self.run_chat(body)
         if path in ("/api/openai/key", "/api/openai/mode", "/api/openai/login", "/api/openai/cancel"):
             return self.openai_setup(path.rsplit("/", 1)[1], body)
         if path == "/api/gemini/key":   # 設定 / 移除 (空字串) Gemini API key
@@ -1220,28 +1278,26 @@ class Handler(BaseHTTPRequestHandler):
         if m:   # 修改對話名稱、描述 (skill)、工作目錄；只更新有送來的欄位
             meta = {k: str(body.get(k) or "").strip()[:n]
                     for k, n in (("title", MAX_TITLE), ("description", MAX_DESC), ("cwd", 4096)) if k in body}
-            try:
-                chat = update_chat_meta(m.group(1), **meta)
-            except OSError as e:
-                return self._json(500, {"error": "寫入失敗: %s" % e})
-            if chat is None:
-                return self._json(400, {"error": "chat id 不合法"})
-            return self._json(200, dict(meta, ok=True))
+            return self._change_chat(m.group(1), body.get("revision"), meta, True)
         if path == "/api/assistant":   # 助理設定；只更新有送來的欄位
             changes = {}
             if "prompt" in body:
                 changes["prompt"] = str(body["prompt"] or "").strip()[:MAX_DESC]
             if "allowed_tools" in body:
                 tools = body["allowed_tools"]
-                bad = [t for t in tools if not (isinstance(t, str) and ASSISTANT_ALLOW.fullmatch(t))] \
+                bad = [t for t in tools if not (isinstance(t, str) and t in assistant_tools())] \
                     if isinstance(tools, list) else [tools]
                 if bad:
                     return self._json(400, {"error": "不能允許這個工具: %s" % bad[0]})
                 changes["allowed_tools"] = list(dict.fromkeys(tools))
+            if not ASSISTANT_BUSY.acquire(False):
+                return self._json(409, {"error": "助理整理中，請稍後再修改"})
             try:
                 return self._json(200, update_assistant(**changes))
             except OSError as e:
                 return self._json(500, {"error": "寫入失敗: %s" % e})
+            finally:
+                ASSISTANT_BUSY.release()
         if path == "/api/cwd":   # 檢查目錄；不存在時回 missing，使用者確認後再帶 create 來建立
             cwd = resolve_dir(body.get("path"))
             if not os.path.isdir(cwd):
@@ -1278,11 +1334,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad request: %s" % e})
         if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
             return self._json(400, {"error": "格式錯誤"})
+        if not all(isinstance(m, dict) for m in body["messages"]) or type(body.get("updated", 0)) not in (int, float):
+            return self._json(400, {"error": "對話格式錯誤"})
+        return self._change_chat(cid, body.get("revision"), body)
+
+    def _change_chat(self, *args):
         try:
-            write_chat(cid, body)
+            result = change_chat(*args)
+        except Conflict as e:
+            return self._json(409, {"error": str(e)})
+        except json.JSONDecodeError:
+            return self._json(500, {"error": "原對話損壞，未覆寫"})
         except OSError as e:
-            return self._json(500, {"error": "寫入失敗: %s" % e})
-        self._json(200, {"ok": True})
+            return self._json(500, {"error": str(e)})
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        self._json(200, dict(result, ok=True))
 
     def do_DELETE(self):   # 刪除對話: DELETE /api/chats/<id>
         if not self._authorized():
@@ -1291,7 +1358,10 @@ class Handler(BaseHTTPRequestHandler):
         cid = path[len("/api/chats/"):] if path.startswith("/api/chats/") else ""
         if not chat_path(cid):
             return self._json(400, {"error": "chat id 不合法"})
-        self._json(200, {"ok": delete_chat(cid)})
+        rev = parse_qs(urlparse(self.path).query).get("revision", [""])[0]
+        if not re.fullmatch(r"[0-9]{1,20}", rev):
+            return self._json(400, {"error": "需要 revision"})
+        return self._change_chat(cid, int(rev))
 
     def upload(self, body):
         """上傳任何檔案 (base64 data URL)。圖片用 MIME 決定副檔名，其他檔案保留原本的副檔名"""
@@ -1321,14 +1391,41 @@ class Handler(BaseHTTPRequestHandler):
                          "kind": "image" if is_image(name) else "file", "size": len(raw), "orig": orig,
                          "text": bool(txt), "text_error": txt_err})
 
+    def run_chat(self, body):
+        run_id = body.setdefault("run_id", str(uuid.uuid4()))
+        assistant = body.get("mode") == "assistant"
+        self._tmp_files = []
+        self.active = RunGroup()
+        with RUNS_LOCK:
+            if run_id in RUNS:
+                error = "run_id 已在執行"
+            elif assistant and not ASSISTANT_BUSY.acquire(False):
+                error = "助理正在整理，請稍後再試"
+            else:
+                RUNS[run_id] = self.active
+                error = None
+        if error:
+            return self._json(409, {"error": error})
+        try:
+            return self.chat(body)
+        finally:
+            with RUNS_LOCK:
+                RUNS.pop(run_id, None)
+            if assistant:
+                ASSISTANT_BUSY.release()
+            self.active.kill()
+
     def chat(self, body):
-        run_id = str(body.get("run_id") or uuid.uuid4())
+        run_id = body["run_id"]
         mode = body.get("mode", "claude")
         message = (body.get("message") or "").strip()
         assistant = None
         if mode == "assistant":   # 內容與權限都用伺服器存的設定，不看對話的權限模式 / skill / 附件
             with ASSISTANT_LOCK:
-                assistant = load_assistant()
+                try:
+                    assistant = load_assistant()
+                except OSError as e:
+                    return self._json(500, {"error": str(e)})
             message = assistant["prompt"]
             if not message:
                 return self._json(400, {"error": "請先寫下想知道的資訊"})
@@ -1410,13 +1507,16 @@ class Handler(BaseHTTPRequestHandler):
             if assistant:
                 # dontAsk：沒有預先同意的工具一律拒絕，不受使用者全域設定的權限模式影響
                 cmd += ["--allowedTools", ASSISTANT_WEATHER, "--tools", ASSISTANT_TOOLS, "--permission-mode", "dontAsk", "--no-session-persistence"]
+                cmd += ["--setting-sources", ""]
+                if not any(t.startswith("mcp__") for t in assistant_tools()):
+                    cmd += ["--strict-mcp-config"]
                 prompt = ASSISTANT_PROMPT % (time.strftime("%Y-%m-%d %H:%M (%A)"), message)
             stdin_data = prompt.encode("utf-8")
 
-        self.log_message("run %s [%s] cwd=%s", run_id[:8], mode, cwd)
-        self._sse_start()
         proc = None
+        self.log_message("run %s [%s] cwd=%s", run_id[:8], mode, cwd)
         try:
+            self._sse_start()
             self._sse({"type": "start", "run_id": run_id, "cwd": cwd})
             if notice:
                 self._sse({"type": "output", "text": notice})
@@ -1426,8 +1526,7 @@ class Handler(BaseHTTPRequestHandler):
 
             if not raw_output:
                 group = RunGroup()
-                with RUNS_LOCK:
-                    RUNS[run_id] = group
+                self.active.add(group)
                 code = self._claude_run(self._assistant_emit if assistant else self._sse, group, cmd, cwd, env, stdin_data)
                 self._sse({"type": "exit", "code": code})
                 return
@@ -1441,8 +1540,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._sse({"type": "stderr", "text": "啟動失敗: %s" % e})
                 self._sse({"type": "exit", "code": -1})
                 return
-            with RUNS_LOCK:
-                RUNS[run_id] = proc
+            self.active.add(proc)
 
             if shell_decode:   # Windows Shell 模式：逐行判斷 UTF-8 / 系統代碼頁
                 pend = b""
@@ -1473,11 +1571,8 @@ class Handler(BaseHTTPRequestHandler):
         except ClientGone:
             pass
         finally:
-            with RUNS_LOCK:
-                current = RUNS.pop(run_id, None)
-            for p in (proc, current):
-                if p is not None and p.poll() is None:
-                    kill_tree(p)
+            if proc is not None:
+                proc.stdout.close()
             for f in self._tmp_files:   # skill 暫存檔
                 try:
                     os.remove(f)
@@ -1488,11 +1583,12 @@ class Handler(BaseHTTPRequestHandler):
     def _assistant_emit(self, ev):
         """送出助理的事件；整理完成時先把摘要存下來，下次打開視窗可以直接看"""
         obj = ev["data"] if ev["type"] == "claude" else {}
-        if obj.get("type") == "result" and not obj.get("is_error") and obj.get("result"):
+        if (ev["type"] == "claude" and obj.get("type") == "result" and not obj.get("is_error")
+                and obj.get("subtype", "success") == "success" and obj.get("result")):
             try:
                 update_assistant(last={"at": int(time.time() * 1000), "text": obj["result"]})
             except OSError as e:
-                self._sse({"type": "stderr", "text": "摘要儲存失敗: %s" % e})
+                ev = dict(ev, data=dict(obj, is_error=True, result="摘要儲存失敗: %s" % e))
         self._sse(ev)
 
     def codex_chat(self, run_id, body, message, attachments, cwd):
@@ -1502,8 +1598,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "GPT 模型名稱不合法"})
         self.log_message("run %s [codex] model=%s cwd=%s", run_id[:8], model or "(預設)", cwd)
         group = RunGroup()
-        with RUNS_LOCK:
-            RUNS[run_id] = group
+        self.active.add(group)
         try:
             self._sse_start()
             self._sse({"type": "start", "run_id": run_id, "cwd": cwd})
@@ -1513,8 +1608,6 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             group.kill()
-            with RUNS_LOCK:
-                RUNS.pop(run_id, None)
 
     def _codex_run(self, emit, group, body, model, session, prompt, attachments, cwd, mcp=None):
         """執行一次 codex exec，用 emit 送出跟 claude 一樣的事件，回傳結束代碼"""
@@ -1565,8 +1658,7 @@ class Handler(BaseHTTPRequestHandler):
 
         self.log_message("run %s [gemini] model=%s", run_id[:8], model)
         run = providers.ApiRun()
-        with RUNS_LOCK:
-            RUNS[run_id] = run
+        self.active.add(run)
         try:
             self._sse_start()
             self._sse({"type": "start", "run_id": run_id})
@@ -1575,8 +1667,6 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             run.kill()
-            with RUNS_LOCK:
-                RUNS.pop(run_id, None)
 
     @staticmethod
     def _gemini_run(emit, run, model, messages):
@@ -1658,9 +1748,12 @@ class Handler(BaseHTTPRequestHandler):
         """主要 agent 選出一個或多個 agent，同時執行。
 
         事件：route_start → route {agents:[...]} → 各 agent 的事件 (都帶 agent 欄位) → agent_exit → exit"""
+        try:
+            models = review_models(body.get("discuss_models"))
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
         group = RunGroup()
-        with RUNS_LOCK:
-            RUNS[run_id] = group
+        self.active.add(group)
         self.log_message("run %s [graph] cwd=%s", run_id[:8], cwd)
         try:
             self._sse_start()
@@ -1681,10 +1774,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._sse({"type": "exit", "code": 1})
             # 同時分派給多個 agent 時，使用者要的是各自的答案，不另外討論
             partners = discuss_partners(cfg["agents"], self._is_local(), body.get("discuss"),
-                                        "gpt" if pick["picks"][0][0].get("provider") == "openai" else "claude") if (
+                                        "gpt" if pick["picks"][0][0].get("provider") == "openai" else "claude", models) if (
                 len(pick["picks"]) == 1 and pick["picks"][0][0].get("discuss")) else []
             self._sse({"type": "route", "direct": bool(direct), "reason": pick["reason"],
-                       "discuss": [DISCUSS_NAMES[ai] for ai, _ in partners],
+                       "discuss": [DISCUSS_NAMES[ai] for ai, _ in partners], "discuss_models": dict(partners),
                        "fallback": pick.get("fallback", False), "cost": pick.get("cost"),
                        "duration_ms": pick.get("duration_ms", 0), "usage": pick.get("usage"),
                        "agents": [{"id": a["id"], "name": a.get("name") or a["id"], "icon": a.get("icon") or "",
@@ -1723,8 +1816,6 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             group.kill()
-            with RUNS_LOCK:
-                RUNS.pop(run_id, None)
             for f in self._tmp_files:
                 try:
                     os.remove(f)

@@ -108,7 +108,7 @@ def run_page(script, timeout=60, shot=None, height=950, width=1300):
            'if(location.hash)localStorage.setItem("cg_current",location.hash.slice(1))</script>')
     post = ("<script>if(!location.hash)(async()=>{" + HELPERS + "try{" + script +
             "}catch(e){ok('例外',false,e.stack)}"
-            "await apiJson('/api/chats/RESULT',{method:'PUT',body:JSON.stringify({messages:R,cur:store.current})})})()</script>")
+            "await apiJson('/api/chats/RESULT',{method:'PUT',body:JSON.stringify({messages:[],results:R,cur:store.current})})})()</script>")
     with open(os.path.join(static, "index.html"), "w", encoding="utf-8") as f:
         f.write((html[:i] + pre + html[i:]).replace("</body>", post + "</body>"))
     server.STATIC, server.HISTORY = static, history
@@ -130,7 +130,7 @@ def run_page(script, timeout=60, shot=None, height=950, width=1300):
             subprocess.run(args + ["--user-data-dir=" + prof + "2", "--virtual-time-budget=4000", "--screenshot=" + shot,
                                    base.GUI + "/#" + data["cur"]], capture_output=True, timeout=30)
             shutil.rmtree(prof + "2", ignore_errors=True)
-    return data["messages"]
+    return data["results"]
 
 
 # 真實的 agent 數量 (兩排) 加上很長的路徑：上半部不能位移，輸入框要看得到
@@ -253,7 +253,7 @@ pickTarget('router');
 const rv=(id,ai,t)=>({kind:'tool',id,ag:'coder',name:'mcp__ai_discuss__ask_'+ai,input:{goal:'g'},result:t});
 const c={id:'layout1',mode:'graph',title:'t',messages:[{role:'user',text:'q'},{role:'assistant',parts:[
   {kind:'route',agent:'coder',name:'程式開發',discuss:['ChatGPT','Gemini'],agents:[{id:'coder',name:'程式開發',state:'done'}]},rv('1','gpt','結論：需要修改'),rv('2','gemini','結論：同意')]}]};
-await apiJson('/api/chats/layout1',{method:'PUT',body:JSON.stringify(c)});store.chats=[c];store.current='layout1';renderChat();
+await mutateChat(c,'PUT',c);store.chats=[c];store.current='layout1';renderChat();
 for(const id of ['router','coder','image','gemini']){
   pickTarget(id);const b=box($('#gDetail')),s=box(node(id)),v=box($('#graphView'));
   ok(id+' 詳細圖示在對話對象旁且沒有重疊',b.width===18&&b.right<=v.right&&Math.abs(b.top-s.top)<30&&b.left>s.left&&![...document.querySelectorAll('.gnode,.glead,.grev:not([hidden])')].map(box).some(o=>hit(b,o)),[b.left,b.top,s.left,s.top]);
@@ -298,12 +298,24 @@ const who=()=>[...document.querySelectorAll('#discussWho input')].map(x=>x.value
 ok('預設全部參與',tg.checked&&who()==='gpt+,gemini+'&&stt()==='',who()+stt());
 let sent;const of=window.fetch;window.fetch=(u,o)=>{if(u==='/api/chat')sent=JSON.parse(o.body);return of(u,o)};
 await go('PAIR 1');ok('送出時帶上開關',JSON.stringify(sent.discuss)==='["gpt","gemini"]');
+const ms=ai=>document.querySelector(`#discussWho select[data-ai=${ai}]`),mv=ai=>[...ms(ai).options].map(o=>o.value).join(),setM=(ai,v)=>{const s=ms(ai);s.focus();s.value=v;s.dispatchEvent(new Event('change',{bubbles:true}))};
+ok('沒選就是預設',JSON.stringify(sent.discuss_models)==='{"gpt":"","gemini":""}',JSON.stringify(sent.discuss_models));
+await W(()=>MODELS.claude.length&&ms('gemini').options.length>1);
+ok('審查模型的選項',mv('gpt')===['',...gptNames()].join()&&gptNames().length>0&&mv('gemini')===['',...GEM.models].join(),mv('gpt')+' / '+mv('gemini'));
+const mainModel=settings.model;setM('gemini','gemini-3.8-flash');setM('gpt',gptNames()[0]);
+ok('分開記住，不影響主要 agent',JSON.parse(localStorage.cg_settings).reviewModel.gemini==='gemini-3.8-flash'&&reviewModel('gpt')===gptNames()[0]&&settings.model===mainModel&&!sent.model.includes('gemini'));
+ok('重畫後保留焦點',document.activeElement===ms('gpt'));
+await go('PAIR 1b');ok('送出選的模型',sent.discuss_models.gemini==='gemini-3.8-flash'&&sent.discuss_models.gpt===gptNames()[0],JSON.stringify(sent.discuss_models));
+settings.reviewModel={gemini:'gone-flash'};applySettings();ok('不在清單也保留選擇',ms('gemini').value==='gone-flash');
+ok('面板沒有橫向溢出',$('#mcp').scrollWidth<=$('#mcp').clientWidth&&ms('gpt').getBoundingClientRect().right<=$('#discussCard').getBoundingClientRect().right);
+settings.model='gpt:';settings.lead='gpt';applySettings();ok('GPT 主導時可選 Claude 的模型',!ms('gpt')&&mv('claude')===['',...MODELS.claude.filter(x=>x.value).map(x=>x.value)].join(),ms('claude')&&mv('claude'));
+settings.model=mainModel;settings.lead='';settings.reviewModel={};applySettings();
 tg.click();ok('可以關閉',settings.discuss===false&&stt().startsWith('已關閉'));
 await go('OLD 2');ok('關閉後不討論',sent.discuss===false);tg.click();
-pick('gpt');ok('可以取消某個 AI',who()==='gpt-,gemini+'&&JSON.parse(localStorage.cg_settings).discussOff.join()==='gpt',who());
+pick('gpt');ok('沒勾選時不能選模型',ms('gpt').disabled&&!ms('gemini').disabled);ok('可以取消某個 AI',who()==='gpt-,gemini+'&&JSON.parse(localStorage.cg_settings).discussOff.join()==='gpt',who());
 await go('OLD 3');ok('只送出有勾選的 AI',JSON.stringify(sent.discuss)==='["gemini"]',JSON.stringify(sent.discuss));
 pick('gemini');ok('全部取消時說明',stt().startsWith('⚠ 沒有選擇')&&discussOn().length===0,stt());pick('gpt');pick('gemini');
-GPT.problem='尚未登入';applySettings();ok('還不能參與的 AI 停用並說明原因',who()==='gpt+!,gemini+'&&$('#discussWho').textContent.includes('尚未登入'),who());
+GPT.problem='尚未登入';applySettings();ok('還不能參與的 AI 停用並說明原因',!ms('gpt')&&who()==='gpt+!,gemini+'&&$('#discussWho').textContent.includes('尚未登入'),who());
 const c={id:'rv',mode:'graph',title:'t',messages:[{role:'user',text:'q'}]},am={role:'assistant',parts:[],live:true},st={deltaMsgs:new Set(),tools:{}};
 c.messages.push(am);store.chats=[c];store.current='rv';renderChat();
 handle({type:'route',agents:[{id:'cl',name:'Cl',task:'t'}],reason:'r',discuss:['ChatGPT','Gemini']},c,am,st);
@@ -317,12 +329,15 @@ res('a','**結論：需要修改**\n\n- 問題<b>一</b>');res('b','額度用完
 ok('顯示結論',vd()==='需要修改,無法參與',vd());
 ok('意見用 Markdown 顯示且有跳脫',cards()[0].querySelector('li').textContent==='問題<b>一</b>'&&cards()[0].textContent.includes('PLAN'));
 ask('d','gemini');res('d','結論：同意');renderChat();ok('同意',vd().endsWith('同意'));
+ok('舊紀錄沒有模型就不顯示',!document.querySelector('.rmod'));am.parts[0].discuss_models={gpt:'',gemini:'gemini-3.8-flash'};renderChat();
+ok('卡片標出模型',[...document.querySelectorAll('.rmod')].map(x=>x.textContent).join()==='預設模型,gemini-3.8-flash,gemini-3.8-flash',[...document.querySelectorAll('.rmod')].map(x=>x.textContent));
 am.live=false;ask('e','gpt');renderChat();ok('停止後不會一直顯示審查中',vd().endsWith('已停止'),vd());
 
 // 關係圖：會討論的 agent 下方列出審查者
 agentById('cl').discuss=true;agentById('cl').provider='claude';GPT.problem='';store.current=null;applySettings();layoutGraph();
 const rev=()=>node('cl').querySelector('.grev'),marks=()=>rev().hidden?'':[...rev().querySelectorAll('span')].map(x=>x.textContent+':'+x.className).join(),pos=top_(),gh=$('#graphView').offsetHeight;
 ok('圖上列出審查者',marks()==='○ChatGPT:,○Gemini:'&&document.querySelectorAll('.grev').length===1,marks());
+settings.reviewModel={gemini:'gemini-3.8-flash'};applySettings();ok('圖上的說明有目前選的模型',rev().title.includes('Gemini（gemini-3.8-flash）')&&rev().title.includes('ChatGPT（預設模型）'),rev().title);
 pick('gpt');ok('圖上只列勾選的 AI',marks()==='○Gemini:',marks());pick('gpt');
 tg.click();ok('關閉討論就隱藏，節點與高度不變',marks()===''&&top_()===pos&&$('#graphView').offsetHeight===gh);tg.click();
 GPT.problem='尚未登入';applySettings();ok('只列出能參與的 AI',marks()==='○Gemini:',marks());GPT.problem='';applySettings();
@@ -334,6 +349,7 @@ let e2=play([],[{id:'cl',name:'Cl'},{id:'gem',name:'Gem'}]);ok('同時分派的�
 e2=play(['ChatGPT','Gemini'],[{id:'cl',name:'Cl'}]);
 const use2=(id,ai)=>e2({type:'assistant',message:{id:'m'+id,content:[{type:'tool_use',id,name:'mcp__ai_discuss__ask_'+ai,input:{}}]}}),res2=(id,text)=>e2({type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:text}]}});
 use2('g','gpt');ok('圖上顯示審查中',marks()==='ChatGPT:run,○Gemini:',marks());
+c2.messages[0].parts[0].discuss_models={gpt:'gpt-old'};drawReviews();ok('審查後看那一輪的模型',rev().title.includes('ChatGPT（gpt-old）')&&!rev().title.includes('3.8'),rev().title);
 ok('審查時虛線轉動',rev().classList.contains('review')&&getComputedStyle(rev().querySelector('rect')).animationName==='march'&&!edge('cl').includes('dispatch'),edge('cl'));
 res2('g','結論：需要修改');use2('h','gemini');res2('h','結論：同意');ok('圖上顯示結論',marks()==='✕ChatGPT:fix,✓Gemini:ok'&&!rev().textContent.includes('💬'),marks());
 ok('結果傳回主要 agent',node('cl').querySelector('.gstat').textContent==='依審查結果修正'&&leadN('claude').className.includes('back')&&edge('cl').includes('back')&&leadE().includes('back'),edge('cl')+'/'+leadE());
@@ -366,6 +382,20 @@ ok('面板沒有橫向溢出',$('#discussCard').scrollWidth<=$('#discussCard').c
 
 @unittest.skipUnless(BROWSER, "找不到 Edge / Chrome")
 class UiTest(unittest.TestCase):
+    def test_revision_and_assistant(self):
+        self.check(run_page(r"""
+const c={id:'queue', messages:[],title:'old'};
+await Promise.all([saveChat(c), mutateChat(c,'POST',{title:'new'}),saveChat(c)]);
+const stored=await apiJson('/api/chats/queue');
+ok('佇列保留設定',stored.revision===3 && stored.title==='new',JSON.stringify(stored));
+await Promise.all([saveChat(c),deleteChat(c)]);
+ok('儲存後刪除',!(await apiJson('/api/chats')).chats.some(x=>x.id==='queue'));
+AS={last:{at:Date.now(),text:'## 重點\n摘要\n## 天氣\n晴'},approved:['WebSearch'],allowed_tools:[]};
+asDenied=['mcp__unknown__write','WebSearch'];asRender();
+ok('摘要分類與授權',$('#asTabs').children.length===2 && document.querySelectorAll('.asdeny button').length===1);
+ok('當天快取',sameDay(AS.last.at, Date.now())&&!sameDay(0, Date.now()));
+""", timeout=15))
+
     def test_graph_page(self):
         with open(providers.KEY_FILE, "w") as f:
             f.write(base.GOOD)

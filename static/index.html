@@ -130,6 +130,7 @@ details.tool summary .a{flex:1;min-width:0;overflow:hidden;white-space:nowrap;te
 details.tool .bd{padding:0 12px 10px}
 /* AI 討論：其他 AI 對方案的審查意見 */
 details.review{border-left:3px solid var(--accent)}
+.rmod{flex-shrink:0;font-size:12px;color:var(--muted)}
 .vd{flex-shrink:0;font-size:12px;border:1px solid var(--border);border-radius:999px;padding:0 8px;color:var(--muted)}
 .vd.ok{color:#3fa66a;border-color:#3fa66a}.vd.fix{color:#c98a00;border-color:#c98a00}.vd.no{color:var(--err);border-color:var(--err)}
 .revask{margin:6px 0;font-size:12px;color:var(--muted)}
@@ -210,7 +211,10 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 #modelMenu small{grid-column:2/4;color:var(--muted);font-size:12px}
 #bar .modechip,#bar .ib,#send{flex:none}
 /* AI 討論：選擇參與的 AI */
-#discussWho label{display:flex;align-items:center;gap:6px;padding:3px 0;font-size:13px;cursor:pointer}
+#discussWho .rw{display:flex;align-items:center;gap:8px}
+#discussWho select{margin-left:auto;flex:0 1 160px;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:2px 6px;font-size:12px}
+#discussWho select:disabled{opacity:.5}
+#discussWho label{display:flex;flex:none;align-items:center;gap:6px;padding:3px 0;font-size:13px;cursor:pointer}
 #discussWho input{accent-color:var(--accent);margin:0}
 #discussWho small{color:var(--muted)}
 #discussWho input:disabled~*{opacity:.6}
@@ -515,7 +519,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     <textarea id="asPrompt" maxlength="20000"></textarea>
     <div>可以使用的工具 <span class="tdesc">（需要其他工具時，整理完會列出來讓你決定）</span></div>
     <div id="asTools"></div>
-    <div class="tdesc">email、JIRA 要先在 claude.ai 的連接器設定授權（Gmail、Atlassian 等），助理才讀得到。</div>
+    <div class="tdesc">Gmail、JIRA 預設停用。請管理者先核准唯讀工具，再於 claude.ai 授權連接器並逐項同意。</div>
     <div><button class="pbtn" id="asSave">儲存並整理</button></div>
   </div>
 </dialog>
@@ -565,7 +569,7 @@ const noEl = (k, v) => k === '_el' ? undefined : v;   // DOM 參照不存檔
 async function apiJson(url, opt = {}){
   const r = await fetch(url, {headers: H, ...opt});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  if (!r.ok) throw Object.assign(new Error(j.error || ('HTTP ' + r.status)), {status:r.status});
   return j;
 }
 function saveWarn(msg){
@@ -573,19 +577,43 @@ function saveWarn(msg){
   if (msg){ h.textContent = '⚠ ' + msg; h.style.color = 'var(--err)'; }
   else if (h.style.color){ h.textContent = 'Enter 送出 · Shift+Enter 換行 · 指令會在這台電腦上真的執行'; h.style.color = ''; }
 }
-const saveQueue = new WeakMap();   // 同一對話的儲存依序送出，避免舊內容蓋掉新內容
-function saveChat(c){
-  if (!c || !c.messages) return Promise.resolve();
-  c.updated = Date.now();
-  const body = JSON.stringify(c, noEl);
-  const p = (saveQueue.get(c) || Promise.resolve()).then(async () => {
-    try {
-      await apiJson('/api/chats/' + c.id, {method: 'PUT', body});
-      saveWarn(null);
-    } catch(e){ saveWarn('對話儲存失敗: ' + e.message); }
+const saveQueue = new Map();
+const removedChats = new WeakSet();
+function mutateChat(c, method, data){
+  const snapshot = JSON.stringify(data, noEl);
+  const task = (saveQueue.get(c.id) || Promise.resolve()).catch(()=>{}).then(async () => {
+    if (removedChats.has(c)) throw new Error('對話已刪除');
+    const url = '/api/chats/' + c.id;
+    if (method === 'DELETE'){
+      if (c.revision != null) await apiJson(url + '?revision=' + c.revision, {method});
+      removedChats.add(c);
+      return;
+    }
+    const payload = JSON.parse(snapshot);
+    if (method === 'PUT'){
+      for (const key of ['title','description','cwd']) payload[key] = c[key];
+    }
+    payload.revision = c.revision;
+    const res = await apiJson(url + (method === 'POST' ? '/meta' : ''), {method, body:JSON.stringify(payload)});
+    c.revision = res.revision;
+    if (method === 'POST') Object.assign(c, data);
   });
-  saveQueue.set(c, p);
-  return p;
+  saveQueue.set(c.id, task);
+  return task.finally(()=>{ if (saveQueue.get(c.id) === task) saveQueue.delete(c.id); });
+}
+async function saveChat(c){
+  if (!c?.messages) return;
+  c.updated = Date.now();
+  try { await mutateChat(c, 'PUT', c); saveWarn(null); }
+  catch(e){
+    saveWarn('對話儲存失敗: ' + e.message);
+    if (e.status === 409 && confirm(e.message + '。下載本機對話副本？')){
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(c,noEl)], {type:'application/json'}));
+      a.download = c.id + '.json'; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 60000);
+    }
+  }
 }
 async function loadChat(c){
   if (c.messages) return c;
@@ -594,7 +622,7 @@ async function loadChat(c){
   return c;
 }
 async function deleteChat(c){
-  try { await apiJson('/api/chats/' + c.id, {method: 'DELETE'}); }
+  try { await mutateChat(c, 'DELETE'); }
   catch(e){ alert('刪除失敗: ' + e.message); return false; }
   store.chats = store.chats.filter(x => x !== c);
   return true;
@@ -606,11 +634,11 @@ async function refreshList(){
   store.chats = chats.map(m => {
     const o = old.get(m.id);
     if (!o) return m;
-    if (o.messages && (running?.chatId === o.id || (o.updated || 0) >= m.updated)) return o;
+    if (o.messages && (running?.chatId === o.id || saveQueue.has(o.id) || o.revision === m.revision)) return o;
     return m;   // 其他裝置更新過 → 換成未載入的版本，點開時重新讀取
   });
   // 本機新建但還沒存到伺服器的對話 (例如正在執行中) 也要留著
-  for (const o of old.values()) if (!store.chats.some(c => c.id === o.id) && o.messages && running?.chatId === o.id) store.chats.unshift(o);
+  for (const o of old.values()) if (!store.chats.some(c => c.id === o.id) && o.messages && (running?.chatId === o.id || saveQueue.has(o.id))) store.chats.unshift(o);
 }
 // 舊版存在 localStorage 的對話 → 搬到伺服器
 async function migrateLocal(){
@@ -622,10 +650,19 @@ async function migrateLocal(){
   const now = Date.now(); let ok = true;
   for (let i = 0; i < chats.length; i++){
     const c = chats[i];
+    delete c.revision; // 遷移只允許新增
     c.updated = c.updated || now - i;   // 保持原本的排序 (新的在上)
     try { await apiJson('/api/chats/' + c.id, {method: 'PUT', body: JSON.stringify(c, noEl)}); }
-    catch(e){ ok = false; }
+    catch(e){
+      if (e.status === 409){
+        const {revision, ...existing} = await apiJson('/api/chats/' + c.id);
+        if (JSON.stringify(existing) === JSON.stringify(c)) continue;
+        saveWarn('舊對話與伺服器內容不同，已保留本機資料');
+      }
+      ok = false;
+    }
   }
+  if (!ok) localStorage.setItem('cg_store', JSON.stringify(old));
   if (ok){
     localStorage.removeItem('cg_store');
     if (!store.current && old.current) setCurrent(old.current);
@@ -717,7 +754,11 @@ function tokenInfo(u){
 }
 // AI 討論：主要 agent 透過 MCP (tools/ai_mcp.py) 請其他 AI 審查方案
 const REVIEWERS = {claude: ['✳️', 'Claude'], gpt: ['🤖', 'ChatGPT'], gemini: ['✨', 'Gemini']};
-const reviewer = name => REVIEWERS[(name || '').match(/^mcp__ai_discuss__ask_(claude|gpt|gemini)$/)?.[1]];
+const reviewerId = name => (name || '').match(/^mcp__ai_discuss__ask_(claude|gpt|gemini)$/)?.[1];
+const reviewer = name => REVIEWERS[reviewerId(name)];
+const reviewModelName = (ai, m) => m ? modelInfo(ai, m).name : '預設模型';
+// 那一輪實際傳給審查者的模型；舊紀錄沒有就是空字串
+function reviewedBy(parts, ai){ const m = parts.findLast(p => p.kind === 'route')?.discuss_models; return m && ai in m ? reviewModelName(ai, m[ai]) : ''; }
 const refused = p => !!p.isError && resultText(p.result).startsWith('未送審：');   // ai_mcp.py 擋下的重複詢問，不算審查
 const reviewNo = (parts, p) => parts.slice(0, parts.indexOf(p) + 1).filter(x => x.kind === 'tool' && x.name === p.name && x.ag === p.ag && !refused(x)).length;   // 這個 AI 的第幾次審查
 function verdict(p){   // [樣式, 文字]
@@ -730,8 +771,8 @@ function verdict(p){   // [樣式, 文字]
 function reviewHtml(p, msg){
   const [icon, name] = reviewer(p.name), v = verdict(p), i = p.input || {};
   const st = {running: 'run', done: 'ok'}[toolState(p, !!msg.live)] || 'bad';
-  const label = p.result === undefined && !msg.live ? '已停止' : v[1], no = refused(p) ? 0 : reviewNo(msg.parts, p);
-  return `<details class="tool review" data-k="${esc((p.ag || '') + '/' + p.id)}"><summary><span class="st ${st}"></span><span class="n">${icon} ${name} ${no > 1 ? `第 ${no} 次` : ''}審查</span><span class="vd ${v[0]}">${label}</span><span class="a">${esc(String(i.goal || '').slice(0, 200))}</span></summary><div class="bd">`
+  const label = p.result === undefined && !msg.live ? '已停止' : v[1], no = refused(p) ? 0 : reviewNo(msg.parts, p), model = reviewedBy(msg.parts, reviewerId(p.name));
+  return `<details class="tool review" data-k="${esc((p.ag || '') + '/' + p.id)}"><summary><span class="st ${st}"></span><span class="n">${icon} ${name} ${no > 1 ? `第 ${no} 次` : ''}審查</span>${model ? `<span class="rmod">${esc(model)}</span>` : ''}<span class="vd ${v[0]}">${label}</span><span class="a">${esc(String(i.goal || '').slice(0, 200))}</span></summary><div class="bd">`
     + (p.result !== undefined ? md(clip(resultText(p.result))) : '')
     + `<div class="revask">送審的內容</div><pre><code>${esc(clip([i.goal && '[目標]\n' + i.goal, i.proposal && '[方案]\n' + i.proposal, i.context && '[背景]\n' + i.context].filter(Boolean).join('\n\n')))}</code></pre></div></details>`;
 }
@@ -837,7 +878,7 @@ async function changeCwd(c, path){
     const cwd = await checkDir(path);
     if (cwd){
       if (c){
-        await apiJson(`/api/chats/${c.id}/meta`, {method: 'POST', body: JSON.stringify({cwd})});
+        await mutateChat(c, 'POST', {cwd});
         c.cwd = cwd;
       } else { settings.cwd = cwd; saveSettings(); }
       ok = true;
@@ -876,7 +917,7 @@ function editChatMeta(c){
         const cwd = await checkDir(w.value.trim());
         if (cwd) meta.cwd = cwd;
       }
-      await apiJson(`/api/chats/${c.id}/meta`, {method: 'POST', body: JSON.stringify(meta)});
+      await mutateChat(c, 'POST', meta);
     } catch(e){ alert('儲存失敗: ' + e.message); return; }
     // 也更新記憶體中的物件，之後整份存檔 (PUT) 才不會把新的名稱/描述蓋回去
     Object.assign(c, meta);
@@ -961,6 +1002,17 @@ new ResizeObserver(() => { if (follow) scrollDown(); }).observe($('#scroll'));
 const discussWho = () => [leadGpt() ? ['claude', ''] : ['gpt', GPT.problem], ['gemini', GEM.configured ? '' : '尚未設定 key']].map(([id, problem]) =>
   ({id, problem, icon: REVIEWERS[id][0], name: REVIEWERS[id][1], on: !(settings.discussOff || []).includes(id)}));
 const discussOn = () => settings.discuss === false ? [] : discussWho().filter(w => w.on && !w.problem);   // 實際會參與的
+// 審查者用的模型，記在 settings.reviewModel (空字串 = 預設)，跟主要 agent、Gemini 聊天的模型無關
+const reviewModel = ai => (settings.reviewModel || {})[ai] || '';
+function reviewSelect(w){
+  const now = reviewModel(w.id), gem = (AGENTS.agents || []).find(a => a.provider === 'gemini')?.model;
+  const list = w.id === 'claude' ? (MODELS.claude.length ? MODELS.claude : MODELS_BASIC).filter(x => x.value)
+    : (w.id === 'gpt' ? gptNames() : GEM.models || []).map(n => modelInfo(w.id, n));
+  if (now && !list.some(x => x.value === now)) list.unshift(modelInfo(w.id, now));   // 不在清單也保留，不悄悄換掉
+  const opt = (v, name, desc) => `<option value="${esc(v)}"${v === now ? ' selected' : ''} title="${esc(desc || v)}">${esc(name)}</option>`;
+  return `<select data-ai="${w.id}" aria-label="${w.name} 的審查模型" title="${w.name} 的審查模型：${esc(reviewModelName(w.id, now))}"${w.on ? '' : ' disabled'}>`
+    + opt('', '預設模型' + (w.id === 'gemini' && gem ? `（${gem}）` : '')) + list.map(x => opt(x.value, x.name, MODEL_ZH[x.description] || x.description)).join('') + '</select>';
+}
 // 權限：Claude 與 GPT 分開記 (settings.pm / pmGpt)，選單顯示目前會執行的那一家
 const PM_TEXT = {default: ['default (需確認的工具會被拒)', '唯讀'], acceptEdits: ['acceptEdits (可改檔)', '可改檔 (對話目錄)'],
   bypassPermissions: ['bypassPermissions (全部允許)', '全部允許'], plan: ['plan (唯讀規劃)', '']};
@@ -1000,8 +1052,12 @@ function applySettings(){
   const talk = settings.discuss !== false, who = discussWho();
   $('#discussToggle').checked = talk; $('#discussCard').classList.toggle('on', talk);
   $('#discussWho').hidden = !talk;
-  const whoHtml = who.map(w => `<label><input type="checkbox" value="${w.id}"${w.on ? ' checked' : ''}${w.problem ? ' disabled' : ''}><span>${w.icon} ${w.name}</span>${w.problem ? `<small>${esc(w.problem)}</small>` : ''}</label>`).join('');
-  if ($('#discussWho')._html !== whoHtml) $('#discussWho').innerHTML = $('#discussWho')._html = whoHtml;
+  const whoHtml = who.map(w => `<div class="rw"><label><input type="checkbox" value="${w.id}"${w.on ? ' checked' : ''}${w.problem ? ' disabled' : ''}><span>${w.icon} ${w.name}</span>${w.problem ? `<small>${esc(w.problem)}</small>` : ''}</label>${w.problem ? '' : reviewSelect(w)}</div>`).join('');
+  if ($('#discussWho')._html !== whoHtml){
+    const f = document.activeElement, sel = !$('#discussWho').contains(f) ? '' : f.dataset.ai ? `select[data-ai=${f.dataset.ai}]` : `input[value=${f.value}]`;
+    $('#discussWho').innerHTML = $('#discussWho')._html = whoHtml;
+    if (sel) $('#discussWho').querySelector(sel)?.focus();   // 重畫後焦點留在原本的控制項
+  }
   $('#discussStatus').textContent = !talk ? '已關閉，由主要 agent 自己完成' : discussOn().length ? ''
     : who.every(w => w.problem) ? '⚠ 還沒有可以參與的 AI，請在下面設定' : '⚠ 沒有選擇可以參與的 AI，由主要 agent 自己完成';
   $('#graphCard').classList.toggle('on', gr);
@@ -1095,9 +1151,10 @@ function openModelMenu(more){
   menu.style.bottom = innerHeight - r.top + 6 + 'px';
   (menu.querySelector('[aria-selected=true]') || menu.querySelector('button')).focus();
 }
+// API 模式以 OpenAI 回報的清單為準；訂閱模式沒有那份清單，用 Codex 提供的
+const gptNames = () => GPT.problem ? [] : GPT.models?.length ? [...GPT.models] : MODELS.gpt.map(x => x.value);
 function renderGptModels(){
-  // API 模式以 OpenAI 回報的清單為準；訂閱模式沒有那份清單，用 Codex 提供的
-  const g = $('#gptModels'), names = GPT.problem ? [] : GPT.models?.length ? [...GPT.models] : MODELS.gpt.map(x => x.value), cur = curModel(), now = isGpt(cur) ? cur.slice(4) : '';
+  const g = $('#gptModels'), names = gptNames(), cur = curModel(), now = isGpt(cur) ? cur.slice(4) : '';
   const best = MODELS.gpt.find(x => x.default);
   g.label = 'ChatGPT' + (GPT.problem ? '' : GPT.mode === 'api' ? ' · API' : ' · 訂閱');
   if (now && !names.includes(now)) names.unshift(now);
@@ -1610,7 +1667,11 @@ function drawReviews(){
     el.classList.toggle('review', items.some(x => x[1] === 'run'));
     const html = '<svg><rect/></svg>' + (items.some(x => 'ok fix no warn'.includes(x[1] || '-')) ? '' : '💬') + items.map(([n, cls, mark, txt]) => `<span class="${cls}"><i>${mark}</i>${n}</span>`).join('');
     if (el._html !== html) el.innerHTML = el._html = html;   // 沒變就不重畫，保留動畫
-    el.title = 'AI 討論：動手前請其他 AI 審查方案\n' + items.map(x => x[0] + '：' + x[3]).join('\n');
+    el.title = 'AI 討論：動手前請其他 AI 審查方案\n' + items.map(x => {
+      const ai = Object.keys(REVIEWERS).find(k => REVIEWERS[k][1] === x[0]);
+      const model = now || asked.length ? reviewedBy(m.parts, ai) : reviewModelName(ai, reviewModel(ai));   // 有紀錄就看那一輪用的，沒有就看目前選的
+      return x[0] + (model ? `（${model}）` : '') + '：' + x[3];
+    }).join('\n');
   });
 }
 function drawPaths(){
@@ -1747,6 +1808,7 @@ $('#graphToggle').onchange =e => { settings.mode = e.target.checked ? 'graph' : 
 // 右側一次只開一個面板；name 是 'tools'、'mcp' 或 '' (全部關閉)
 function openPanel(name){ settings.toolsOpen = name === 'tools'; settings.mcpOpen = name === 'mcp'; saveSettings(); applySettings(); }
 $('#discussWho').onchange = e => {
+  if (e.target.dataset.ai){ settings.reviewModel = {...settings.reviewModel, [e.target.dataset.ai]: e.target.value}; saveSettings(); applySettings(); return; }
   const off = new Set(settings.discussOff || []);
   off[e.target.checked ? 'delete' : 'add'](e.target.value);
   settings.discussOff = [...off]; saveSettings(); applySettings();
@@ -1912,6 +1974,7 @@ async function send(){
       run_id: runId, mode, message: text, files: imgs.map(i => i.file),
       session_id: c.sessionId, agent_sessions: c.agentSessions || {}, target_agent: mode === 'graph' ? gTarget() : '',
       agent_history: histories, route_history: routeHist, discuss: mode === 'graph' && settings.discuss !== false && discussWho().filter(w => w.on).map(w => w.id),
+      discuss_models: mode === 'graph' ? Object.fromEntries(discussWho().filter(w => w.on && !w.problem).map(w => [w.id, reviewModel(w.id)])) : undefined,
       skill: c.description || '', skill_title: c.title || '',
       permission_mode: (pmIsGpt() ? settings.pmGpt : settings.pm) || 'default',
       permissions: {claude: settings.pm || 'default', gpt: settings.pmGpt || 'default'}, model, history, cwd: c.cwd || ''
@@ -1978,7 +2041,7 @@ function handle(ev, c, am, st){
     st.route = st.route || am.parts[am.parts.push({kind: 'route'}) - 1];
     const runs = ev.agents.map(a => ({...a, state: 'running', model: agentById(a.id) ? agentModel(agentById(a.id)) : ''}));
     Object.assign(st.route, {agents: runs, agent: runs[0].id, name: runs[0].name, icon: runs[0].icon, task: runs[0].task,
-      discuss: ev.discuss, reason: ev.reason, fallback: ev.fallback, duration_ms: ev.duration_ms, tokens: tokenInfo(ev.usage), direct: !!ev.direct});
+      discuss: ev.discuss, discuss_models: ev.discuss_models, reason: ev.reason, fallback: ev.fallback, duration_ms: ev.duration_ms, tokens: tokenInfo(ev.usage), direct: !!ev.direct});
     st.ag = {};
     for (const run of runs) st.ag[run.id] = {run, deltaMsgs: new Set(), curText: null, tools: {}, gemini: run.provider === 'gemini', gpt: run.provider === 'openai'};
     if (running?.chatId === store.current){ gReset(); showRoute(st.route, true); updateGraph(); }
@@ -2102,9 +2165,11 @@ function asRender(am){
     box.textContent = '助理想使用以下工具，但還沒有得到你的同意：';
     for (const t of asDenied){
       const row = document.createElement('div');
-      // 名稱看起來不是單純讀取的，提醒使用者
-      const risky = !/(^|_)(search|get|list|read|fetch|view|query|lookup)|^Web/i.test(t.split('__').pop());
-      row.innerHTML = `<code>${esc(t)}</code>${risky ? '<span style="color:var(--err)">⚠ 可能會修改資料</span>' : ''}<button class="pbtn">允許</button>`;
+      row.innerHTML = '<code>' + esc(t) + '</code>';
+      if (!AS.approved.includes(t)){
+        row.append(' 未列入唯讀清單，無法授權'); box.appendChild(row); continue;
+      }
+      row.insertAdjacentHTML('beforeend', '<button class="pbtn">允許</button>');
       row.querySelector('button').onclick = async () => {
         try { await asPost({allowed_tools: [...AS.allowed_tools, t]}); } catch(e){ alert('儲存失敗: ' + e.message); return; }
         asDenied = asDenied.filter(x => x !== t); asTools();
@@ -2140,10 +2205,11 @@ async function asRun(){
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'HTTP ' + res.status);
     await readEvents(res, ev => {
       const d = ev.type === 'claude' && ev.data.type === 'result' ? ev.data : null;
-      if (d){ ok = !d.is_error && !!d.result; asDenied = [...new Set((d.permission_denials || []).map(x => x.tool_name).filter(Boolean))]; }
+      if (d){ ok = !d.is_error && (!d.subtype || d.subtype === 'success') && !!d.result; asDenied = [...new Set((d.permission_denials || []).map(x => x.tool_name).filter(Boolean))]; }
       if (ev.type === 'exit' && ev.code === -1) stopped = true;   // 使用者按了停止
       handle(ev, c, am, st);
     }, () => asRender(am));
+    if (!ok && !stopped && !am.parts.some(p => p.kind === 'error')) am.parts.push({kind:'error', text:'摘要未完成，請重試'});
     if (ok) AS = await apiJson('/api/assistant');
   } catch(e){
     ok = false; stopped = stopped || e.name === 'AbortError';
@@ -2155,6 +2221,7 @@ async function asRun(){
 }
 $('#asOpen').onclick = async () => {
   if (!asRunning){
+    asDenied = []; asFoot = null;
     try { AS = await apiJson('/api/assistant'); } catch(e){ alert('讀取助理設定失敗: ' + e.message); return; }
     $('#asPrompt').value = AS.prompt || AS_EXAMPLE;
     $('#asCfg').hidden = !!AS.prompt;
@@ -2203,7 +2270,7 @@ function askToken(){
     if (!settings.cwd){ settings.cwd = cfg.cwd; saveSettings(); }
     if (!cfg.claude && famOf(curModel()) === 'Claude'){ settings.mode = 'shell'; saveSettings(); }
     // 網頁每次都會載入最新的 index.html，但 server.py 要重啟才會更新 → 版本不符時提醒
-    const SERVER_API = 21;
+    const SERVER_API = 23;
     if (!(cfg.api >= SERVER_API) || cfg.stale){
       const w = $('#srvWarn');
       w.textContent = '⚠ 伺服器程式已更新但還沒重啟，部分功能 (例如上傳檔案) 會失敗。請關掉執行 server.py 的視窗，再重新執行 start.bat。';
