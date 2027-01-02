@@ -209,6 +209,35 @@ class CodexTest(unittest.TestCase):
         os.remove(openai_codex.KEY_FILE)
         self.assertEqual(openai_codex.catalog(), [])
 
+    def test_usage_limits(self):
+        def get(q=""):
+            code, text = call("/api/usage?ai=gpt" + q)
+            return code, json.loads(text)
+        code, d = get()
+        self.assertEqual((code, d["limits"]), (200, []))      # API key 沒有額度
+        self.assertIn("API key", d["note"])
+        openai_codex.set_mode("subscription")
+        self.assertEqual(get()[0], 502)                       # 還沒登入
+        self.login()
+        code, d = get("&refresh=1")
+        self.assertEqual(code, 200, d)
+        self.assertEqual([(x["label"], x["percent"], bool(x["resets"])) for x in d["limits"]],
+                         [("目前工作階段 (5 小時)", 12, True), ("本週", 75, False), ("Extra · 1 天", 3, False)])
+        self.assertNotIn("ACCT", json.dumps(d))               # 帳號識別碼不送到網頁
+        self.assertEqual(calls(), [])                         # 沒有呼叫模型
+        old, openai_codex._app_server = openai_codex._app_server, lambda *a, **k: {"id": 1, "error": {"message": "BAD"}}
+        try:
+            self.assertEqual(get()[1], d)                     # 快取
+            self.assertEqual(get("&refresh=1"), (502, {"error": "BAD"}))
+        finally:
+            openai_codex._app_server = old
+        old, server.Handler._is_local = server.Handler._is_local, lambda self: False
+        try:
+            self.assertEqual(get()[0], 403)
+        finally:
+            server.Handler._is_local = old
+        self.assertEqual(call("/api/usage?ai=x")[0], 400)
+
 
 if __name__ == "__main__":
     unittest.main()

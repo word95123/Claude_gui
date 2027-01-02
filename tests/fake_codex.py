@@ -33,6 +33,11 @@ if args == ["app-server"]:
             out({"id": d["id"], "result": {"data": [
                 {"id": "gpt-6.1", "displayName": "GPT-6.1 Name", "description": "Our most capable and intuitive model.", "isDefault": True},
                 {"id": "gpt-hide", "displayName": "H", "hidden": True}, {"id": "bad id"}, {"id": "gpt-x", "displayName": "GPT X", "description": "NEW"}]}})
+        elif d.get("method") == "account/rateLimits/read":
+            main = {"limitId": "codex", "primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1900000000},
+                    "secondary": {"usedPercent": 75, "windowDurationMins": 10080, "resetsAt": None}}
+            extra = {"limitId": "x", "limitName": "Extra", "primary": {"usedPercent": 3, "windowDurationMins": 1440}, "secondary": None}
+            out({"id": d["id"], "result": {"rateLimits": main, "rateLimitsByLimitId": {"codex": main, "x": extra}, "accountId": "ACCT"}})
         elif "id" in d:
             out({"id": d["id"], "result": {}})
     sys.exit(0)

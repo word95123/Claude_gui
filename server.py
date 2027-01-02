@@ -1210,9 +1210,14 @@ class Handler(BaseHTTPRequestHandler):
             if ai not in MODELS_LOCK:
                 return self._json(400, {"error": "ai 要是 claude 或 gpt"})
             return self._json(200, {"models": model_list(ai)})
-        if path == "/api/usage":
-            force = parse_qs(urlparse(self.path).query).get("refresh") == ["1"]
-            data = claude_usage(force)
+        if path == "/api/usage":   # ?ai=claude (預設) / gpt
+            qs = parse_qs(urlparse(self.path).query)
+            ai, force = (qs.get("ai") or ["claude"])[0], qs.get("refresh") == ["1"]
+            if ai not in ("claude", "gpt"):
+                return self._json(400, {"error": "ai 要是 claude 或 gpt"})
+            if ai == "gpt" and openai_codex.mode() == "subscription" and not self._is_local():
+                return self._json(403, {"error": "ChatGPT 訂閱的用量只能在執行伺服器的電腦上查看"})
+            data = openai_codex.usage(force) if ai == "gpt" else claude_usage(force)
             return self._json(502 if "error" in data else 200, data)
         if path == "/api/plugins/search":
             qs = parse_qs(urlparse(self.path).query)

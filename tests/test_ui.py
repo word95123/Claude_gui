@@ -380,6 +380,24 @@ ok('面板沒有橫向溢出',$('#discussCard').scrollWidth<=$('#discussCard').c
 """
 
 
+# 用量面板跟著選的 AI 切換；查詢途中切換不會把別家的結果畫上去
+USAGE_PAGE = r"""
+await W(()=>GPT.mode&&!GPT.problem&&document.activeElement===inp);
+const of=window.fetch;let hold=null;const asked=[],J=x=>new Response(JSON.stringify(x),{status:200});
+window.fetch=(u,o)=>{if(!String(u).startsWith('/api/usage'))return of(u,o);asked.push(u);
+  if(u.includes('ai=gpt'))return Promise.resolve(J({limits:[{label:'本週',percent:75,resets:'01/06 20:00',detail:''}],text:'RAW'}));
+  return new Promise(r=>{hold=()=>r(J({limits:[{label:'Current session',percent:8,resets:'',detail:''}],text:'C'}))})};
+USAGE={claude:{},gpt:{}};openPanel('tools');
+const title=()=>$('#usageTitle').textContent,lead=x=>document.querySelector(`.glead[data-lead=${x}]`).click();
+const bars=()=>[...document.querySelectorAll('.ulim')].map(x=>x.querySelector('span').textContent+x.querySelector('b').textContent).join();
+ok('預設查 Claude',title()==='Claude 用量'&&asked.join()==='/api/usage?ai=claude',asked);
+lead('gpt');await W(()=>bars());ok('選 GPT 就顯示 GPT 用量',title()==='GPT 用量'&&bars()==='本週75%',title()+bars());
+hold();await W(()=>!USAGE.claude.busy);ok('Claude 較晚回來也不會蓋掉',title()==='GPT 用量'&&bars()==='本週75%',bars());
+lead('claude');ok('切回 Claude 直接用查過的',title()==='Claude 用量'&&bars()==='目前工作階段 (5 小時)8%'&&asked.length===2,bars()+asked);
+settings.mode='claude';settings.model='gpt:';applySettings();ok('CLI 模式也會切換',title()==='GPT 用量'&&bars()==='本週75%',bars());
+await go('hi');ok('GPT 跑完會更新',asked.at(-1)==='/api/usage?ai=gpt&refresh=1',asked);
+"""
+
 # 多個對話同時執行；草稿與附件各自保留
 PARALLEL = r"""
 await W(()=>GEM.configured&&node('cl')&&document.activeElement===inp);
@@ -468,6 +486,9 @@ ok('當天快取',sameDay(AS.last.at, Date.now())&&!sameDay(0, Date.now()));
     def test_chatgpt_panel(self):
         os.remove(openai_codex.KEY_FILE)
         self.check(run_page(GPT_PAGE))
+
+    def test_usage_follows_ai(self):
+        self.check(run_page(USAGE_PAGE))
 
     def test_topbar_is_one_row(self):
         self.check(run_page(TOPBAR))

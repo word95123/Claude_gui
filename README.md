@@ -15,7 +15,7 @@
 
 - **左側**：對話列表，可新增、切換對話
 - **中間**：最上面是模式、權限與目錄；接著是 Agent 關係圖，顯示訊息分派給哪個 agent；下方是對話內容與輸入框，輸入框裡可以選模型
-- **右側**：工具面板，包含圖形模式開關、助理（今日摘要）、Claude 用量、Plugin 搜尋與安裝
+- **右側**：工具面板，包含圖形模式開關、助理（今日摘要）、Claude / GPT 用量、Plugin 搜尋與安裝
 
 ### MCP 面板
 
@@ -51,7 +51,7 @@
 - 支援深色模式
 - **主題標籤**：新對話畫面可點選主題（LAN、LED、AVSystem…），自動在訊息前加上 `[主題]`
 - **助理**：把 email、天氣、JIRA issue 等資訊整理成今日摘要（見[下方說明](#助理今日摘要)）
-- **Claude 用量**：右側 🧰 工具面板顯示 `/usage` 的額度（目前工作階段、本週），開啟面板與每次執行完會自動更新
+- **用量**：右側 🧰 工具面板跟著目前選的 AI 顯示額度，選 Claude 是 `/usage`，選 GPT 是 ChatGPT 訂閱的額度（用 API key 時沒有額度可顯示）；開啟面板、切換 AI 與每次執行完會自動更新
 
 ## 架構
 
@@ -336,7 +336,7 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
 | GET / POST | `/api/assistant` | 助理的設定（`prompt`、`allowed_tools`）與上次的摘要，存在 `history/assistant/` |
 | GET | `/api/agents` | agent 清單（讀自 `agents.json`） |
 | GET | `/api/models?ai=claude` | 模型清單；`ai` 可以是 `claude` 或 `gpt` |
-| GET | `/api/usage` | Claude 用量，快取 60 秒；`?refresh=1` 強制更新 |
+| GET | `/api/usage?ai=claude` | 用量；`ai` 可以是 `claude`（預設）或 `gpt`，快取 60 秒；`&refresh=1` 強制更新 |
 | GET | `/api/gemini` | Gemini 是否已設定 key、可用模型（不會回傳 key） |
 | POST | `/api/gemini/key` | 驗證並儲存 Gemini API key；空字串 = 移除 |
 | GET | `/api/openai` | ChatGPT 的授權方式與狀態（不會回傳 key 或憑證）；`?refresh=1` 重新檢查登入 |

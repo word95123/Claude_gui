@@ -447,10 +447,10 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     </div>
     <div class="tcard" id="usageCard">
       <div class="trow">
-        <span>📈</span><span class="tt">Claude 用量</span>
+        <span>📈</span><span class="tt" id="usageTitle">Claude 用量</span>
         <button class="ib" id="usageRefresh" title="重新查詢" style="font-size:14px;padding:2px 6px">⟳</button>
       </div>
-      <div class="tdesc" id="usageStatus">對應 Claude Code 的 <code>/usage</code>（訂閱方案的額度）</div>
+      <div class="tdesc" id="usageStatus">訂閱方案的額度</div>
       <div id="usageLimits"></div>
       <details id="usageMore" hidden><summary>完整內容</summary><pre></pre></details>
     </div>
@@ -1086,7 +1086,7 @@ function applySettings(){
   for (const [id, btn, open] of [['#tools', '#toggleTools', settings.toolsOpen], ['#mcp', '#toggleMcp', settings.mcpOpen]]){
     $(id).classList.toggle('hide', !open); $(btn).classList.toggle('on', !!open); $(btn).setAttribute('aria-expanded', !!open);
   }
-  if (settings.toolsOpen) loadUsage();
+  renderUsage(); if (settings.toolsOpen) loadUsage();
   const wrap = $('#graphWrap'), wasHidden = wrap.style.display === 'none' || wrap.classList.contains('collapsed');
   wrap.style.display = gr ? '' : 'none';
   wrap.classList.toggle('collapsed', !!settings.graphCollapsed);
@@ -1186,6 +1186,7 @@ function renderGptModels(){
 }
 function showGpt(d){
   const changed = d.problem !== GPT.problem || d.mode !== GPT.mode; GPT = d;
+  if (changed) USAGE.gpt = {};   // 換了授權方式，之前查到的用量不能再用
   if (changed && !d.problem) loadModels('gpt');
   const api = d.mode === 'api', st = $('#gptStatus');
   document.querySelectorAll('[name=gptMode]').forEach(r => { r.checked = r.value === d.mode; r.disabled = !d.local || d.logging_in; });
@@ -1324,37 +1325,40 @@ var AUTH_ERR = /failed to authenticate|oauth|not logged in|please run \/login|in
 var AUTH_HINT = '<div class="meta">🔑 這是 Claude Code 的登入失效，不是本程式的錯誤。請在這台電腦的終端機執行 '
   + '<code>claude auth login</code> 重新登入（或執行 <code>claude</code> 後輸入 <code>/login</code>），完成後直接重送訊息即可，不需要重啟伺服器。</div>';
 
-// ---------- Claude 用量 (/usage) ----------
-// 伺服器端執行 `claude -p /usage` (本機指令，不花費額度)，並快取 60 秒
+// ---------- 用量 ----------
+// 跟著目前選的 AI 顯示。Claude：伺服器執行 `claude -p /usage`；GPT：向 Codex 查訂閱額度。都不呼叫模型，並快取 60 秒
 const USAGE_LABEL = {'current session': '目前工作階段 (5 小時)', 'current week (all models)': '本週 (所有模型)'};
-var usageBusy = false, usageAt = 0;   // var：applySettings 可能在這行之前就被呼叫
+var USAGE = {claude: {}, gpt: {}};   // 兩家分開記 {busy, at, data, err}，查詢途中切換也不會顯示錯
+const usageAi = () => pmIsGpt() ? 'gpt' : 'claude';
+function renderUsage(){
+  const ai = usageAi(), u = USAGE[ai], d = u.data || {}, limits = d.limits || [], box = $('#usageLimits');
+  $('#usageTitle').textContent = (ai === 'gpt' ? 'GPT' : 'Claude') + ' 用量';
+  $('#usageRefresh').disabled = !!u.busy;
+  box.innerHTML = '';
+  for (const l of limits){
+    const p = Math.max(0, Math.min(100, l.percent)), el = document.createElement('div');
+    el.className = 'ulim';
+    el.innerHTML = '<div class="uh"><span></span><b></b></div><div class="ubar"><i></i></div><div class="tdesc"></div>';
+    el.querySelector('span').textContent = USAGE_LABEL[l.label.toLowerCase()] || l.label;
+    el.querySelector('b').textContent = l.percent + '%';
+    const bar = el.querySelector('i');
+    bar.style.width = p + '%'; bar.className = p >= 90 ? 'full' : p >= 70 ? 'warn' : '';
+    el.querySelector('.tdesc').textContent = [l.detail, l.resets ? '重置：' + l.resets : ''].filter(Boolean).join(' · ');
+    box.appendChild(el);
+  }
+  $('#usageMore').hidden = !d.text;
+  $('#usageMore pre').textContent = d.text || '';
+  $('#usageStatus').textContent = u.busy ? '查詢中…' : u.err ? '⚠ 查詢失敗：' + u.err : !u.data ? '訂閱方案的額度'
+    : d.note || (limits.length ? '更新於 ' + new Date(d.fetched || u.at).toLocaleTimeString()
+      : '沒有額度資訊 (可能是用 API key 計費，請看完整內容)');
+}
 async function loadUsage(force){
-  if (usageBusy || (!force && Date.now() - usageAt < 60000)) return;
-  usageBusy = true;
-  const st = $('#usageStatus'), btn = $('#usageRefresh');
-  btn.disabled = true; st.textContent = '查詢中…';
-  try {
-    const d = await apiJson('/api/usage' + (force ? '?refresh=1' : ''));
-    usageAt = Date.now();
-    const box = $('#usageLimits'); box.innerHTML = '';
-    for (const l of d.limits || []){
-      const p = Math.max(0, Math.min(100, l.percent)), el = document.createElement('div');
-      el.className = 'ulim';
-      el.innerHTML = '<div class="uh"><span></span><b></b></div><div class="ubar"><i></i></div><div class="tdesc"></div>';
-      el.querySelector('span').textContent = USAGE_LABEL[l.label.toLowerCase()] || l.label;
-      el.querySelector('b').textContent = l.percent + '%';
-      const bar = el.querySelector('i');
-      bar.style.width = p + '%'; bar.className = p >= 90 ? 'full' : p >= 70 ? 'warn' : '';
-      el.querySelector('.tdesc').textContent = [l.detail, l.resets ? '重置：' + l.resets : ''].filter(Boolean).join(' · ');
-      box.appendChild(el);
-    }
-    $('#usageMore').hidden = !d.text;
-    $('#usageMore pre').textContent = d.text || '';
-    st.textContent = (d.limits || []).length ? '更新於 ' + new Date(d.fetched || Date.now()).toLocaleTimeString()
-      : '沒有額度資訊 (可能是用 API key 計費，請看完整內容)';
-  } catch(e){
-    st.textContent = '⚠ 查詢失敗：' + e.message;
-  } finally { usageBusy = false; btn.disabled = false; }
+  const ai = usageAi(), u = USAGE[ai];
+  if (u.busy || (!force && Date.now() - (u.at || 0) < 60000)) return;
+  u.busy = true; renderUsage();
+  try { u.data = await apiJson('/api/usage?ai=' + ai + (force ? '&refresh=1' : '')); u.at = Date.now(); u.err = ''; }
+  catch(e){ u.err = e.message; }
+  finally { u.busy = false; renderUsage(); }
 }
 $('#usageRefresh').onclick = () => loadUsage(true);
 
@@ -2017,7 +2021,8 @@ async function send(){
   }
   am.live = false; runs.delete(c.id); updateSend();
   for (const p of am.parts) for (const a of p.agents || []) if (a.state === 'running') a.state = 'stopped';   // 停止或斷線，沒收到結束事件
-  if (settings.toolsOpen && !gem && !gpt) loadUsage(true);   // 跑完一次就更新用量
+  if (!gem) for (const u of Object.values(USAGE)) u.at = 0;   // 跑完用量就變了 (圖形模式可能兩家都用到)；沒顯示的等切過去再查
+  if (settings.toolsOpen && !gem) loadUsage(true);
   updateMsg(am);   // 只更新這則回應；整頁重畫會打斷正在往上看的人
   await saveChat(c); renderList(); applySettings();
   graphFromChat();

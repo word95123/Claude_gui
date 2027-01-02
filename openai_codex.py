@@ -36,8 +36,10 @@ UTF8_HINT = ("[系統說明：這台是中文 Windows，PowerShell 的輸出可�
 MCP_ENV = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
            "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-STATUS_TTL, MODELS_TTL, LOGIN_TIMEOUT = 60, 600, 600
+STATUS_TTL, MODELS_TTL, LOGIN_TIMEOUT, USAGE_TTL = 60, 600, 600, 60
 LOCK = threading.Lock()
+USAGE_LOCK = threading.Lock()
+_usage = {"at": 0, "data": None}   # 訂閱額度的快取
 _status = {"at": 0, "value": ""}
 _models = {"key": None, "at": 0, "data": []}
 _login = {"proc": None, "url": "", "error": ""}
@@ -264,6 +266,13 @@ def ask_json(cmd, messages, match, env=None, timeout=15):
     return None
 
 
+def _app_server(method, env, **extra):
+    """向 codex app-server 送一個查詢 (不會呼叫模型)，回傳整個回應；失敗或逾時回傳 None"""
+    return ask_json([find_codex(), "app-server"], [
+        {"id": 0, "method": "initialize", "params": {"clientInfo": {"name": "claude_gui", "version": "1"}}},
+        {"method": "initialized"}, dict({"id": 1, "method": method}, **extra)], lambda d: d.get("id") == 1, env)
+
+
 def catalog():
     """Codex 提供的模型清單 (名稱與說明)，不會呼叫模型：[{value, name, description, default}]"""
     if problem():
@@ -271,14 +280,68 @@ def catalog():
     env = _clean_env()
     if mode() == "api":
         env["CODEX_API_KEY"] = key_info()[0]
-    res = ask_json([find_codex(), "app-server"], [
-        {"id": 0, "method": "initialize", "params": {"clientInfo": {"name": "claude_gui", "version": "1"}}},
-        {"method": "initialized"}, {"id": 1, "method": "model/list", "params": {}}], lambda d: d.get("id") == 1, env)
+    res = _app_server("model/list", env, params={})
     items = ((res or {}).get("result") or {}).get("data")
     return [{"value": m["id"], "name": str(m.get("displayName") or m["id"]), "description": str(m.get("description") or ""),
              "default": bool(m.get("isDefault"))}
             for m in (items if isinstance(items, list) else [])
             if isinstance(m, dict) and MODEL_NAME.match(str(m.get("id") or "")) and not m.get("hidden")]
+
+
+# ---------- 訂閱額度 ----------
+def _window_label(mins):
+    if mins == 300:
+        return "目前工作階段 (5 小時)"
+    if mins == 10080:
+        return "本週"
+    if not isinstance(mins, (int, float)) or mins <= 0:
+        return "額度"
+    return "%g 天" % round(mins / 1440, 1) if mins >= 1440 else "%g 小時" % round(mins / 60, 1)
+
+
+def _limits(result):
+    """account/rateLimits/read 的結果 → 跟 Claude 用量一樣的格式"""
+    main, by_id = result.get("rateLimits"), result.get("rateLimitsByLimitId")
+    main = main if isinstance(main, dict) else {}
+    others = [v for k, v in (by_id if isinstance(by_id, dict) else {}).items()
+              if isinstance(v, dict) and k != main.get("limitId") and v != main]
+    out = []
+    for snap in [main] + others:
+        name = "" if snap is main else str(snap.get("limitName") or snap.get("limitId") or "其他") + " · "
+        for win in (snap.get("primary"), snap.get("secondary")):
+            if not isinstance(win, dict) or not isinstance(win.get("usedPercent"), (int, float)):
+                continue
+            try:                        # resetsAt 是 Unix 秒數，可能沒有
+                resets = time.strftime("%m/%d %H:%M", time.localtime(win["resetsAt"])) if win.get("resetsAt") else ""
+            except (TypeError, ValueError, OverflowError, OSError):
+                resets = ""
+            out.append({"label": name + _window_label(win.get("windowDurationMins")), "percent": win["usedPercent"],
+                        "resets": resets, "detail": ""})
+    return out
+
+
+def usage(force=False):
+    """ChatGPT 訂閱的額度 (不會呼叫模型)。API key 是按用量計費，沒有額度百分比"""
+    with USAGE_LOCK:
+        why = problem()
+        if why:
+            return {"error": "ChatGPT " + why}
+        if mode() == "api":
+            return {"limits": [], "text": "", "note": "目前用 API key 計費，沒有訂閱額度；費用請到 OpenAI 後台查看"}
+        if not force and _usage["data"] and time.time() - _usage["at"] < USAGE_TTL:
+            return _usage["data"]
+        res = _app_server("account/rateLimits/read", _clean_env())
+        if not res:
+            return {"error": "Codex 沒有回應，請稍後再試"}
+        result = res.get("result")
+        if not isinstance(result, dict):
+            err = res.get("error")
+            return {"error": str((err.get("message") if isinstance(err, dict) else err) or "查詢失敗")[:500]}
+        shown = {k: result[k] for k in ("rateLimits", "rateLimitsByLimitId") if k in result}   # 不把 accountId 送到網頁
+        data = {"limits": _limits(result), "text": json.dumps(shown, ensure_ascii=False, indent=2),
+                "fetched": int(time.time() * 1000)}
+        _usage.update(at=time.time(), data=data)
+        return data
 
 
 # ---------- 執行 ----------
