@@ -165,7 +165,7 @@ class DiscussTest(unittest.TestCase):
         by, ro, ed = "bypassPermissions", "default", "acceptEdits"
         self.assertEqual(pm(cl, "opus", by, ro), by)
         self.assertEqual(pm(gpt, "gpt:", by, ro), ro)            # Claude 的全部允許不會跟到 GPT
-        self.assertEqual(pm(cl, "gpt:", by, ro), ro)             # GPT 主導時的圖片處理：取較嚴格的
+        self.assertEqual(pm(cl, "gpt:", by, ro), ro)             # GPT 主導時固定用 Claude 的 agent：取較嚴格的
         self.assertEqual(pm(cl, "gpt:", by, ro, True), ro)       # 直接對它說話也一樣
         self.assertEqual(pm(cl, "gpt:", ed, by), ed)
         self.assertEqual(pm(gpt, "opus", ro, by), ro)            # 自動分派給外部的 ChatGPT

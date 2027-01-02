@@ -7,6 +7,7 @@
 """
 import argparse
 import base64
+import hashlib
 import codecs
 import hmac
 import ipaddress
@@ -45,6 +46,8 @@ PERMISSION_MODES = {"default", "acceptEdits", "bypassPermissions", "plan"}
 IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
              "image/webp": ".webp", "image/bmp": ".bmp"}
 MAX_UPLOAD = 20 * 1024 * 1024
+MAX_BODY = MAX_UPLOAD * 2       # 一次請求的上限，也是一則對話存檔的上限
+MAX_DRAIN = MAX_BODY * 5        # 超過上限時最多收完 (並丟棄) 這麼多，瀏覽器才讀得到錯誤訊息
 
 
 def is_image(name):
@@ -314,7 +317,7 @@ def agent_permission(body, agent, direct=False):
         return pm if isinstance(pm, str) and pm in PERMISSION_MODES else "default"
     ai = "gpt" if agent.get("provider") == "openai" else "claude"
     lead = "gpt" if str(body.get("model") or "").startswith(openai_codex.PREFIX) else "claude"
-    # 執行者不是主要 agent 那一家 (例如 GPT 主導時的圖片處理)：取較嚴格的，避免在使用者沒注意時拿到更高的權限。
+    # 執行者不是主要 agent 那一家 (例如 GPT 主導時、固定用 Claude 的 agent)：取較嚴格的，避免在使用者沒注意時拿到更高的權限。
     # 直接對外部的 ChatGPT agent 說話時，畫面上顯示的就是 GPT 的權限，照它的設定
     if ai == lead or (direct and ai == "gpt"):
         return of(ai)
@@ -341,6 +344,7 @@ def load_agents():
             # 沒有指定 provider 的 agent 跟著主要 agent 切換；allowed_tools 是 Claude 的權限規則，有設定的固定用 Claude
             a["follow"] = not a.get("provider") and not a["allowed_tools"] and a["id"] != "chatgpt"
             a["provider"] = a.get("provider") if a.get("provider") in ("gemini", "openai") else "claude"
+            a["images"] = a.get("images") is True   # 會產生圖片：可寫入 uploads/，Codex 生成的圖片會顯示在對話裡
             a.pop("unavailable", None)
             a["discuss"] = a.get("discuss") is True and a["provider"] == "claude"
             n = a.get("discuss_rounds")
@@ -361,6 +365,12 @@ def load_agents():
     except (OSError, ValueError) as e:
         sys.stderr.write("agents.json 讀取失敗，使用預設: %s\n" % e)
     return FALLBACK_AGENTS
+
+
+def uploads_rule():
+    """Claude 的權限規則：只放行寫入 uploads/。絕對路徑要寫成 //e/dir 的格式，寫 //E:/dir 不會生效"""
+    path = re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), os.path.abspath(UPLOADS).replace("\\", "/"))
+    return "Edit(/%s/**)" % path
 
 
 def safe_model(m):
@@ -389,7 +399,7 @@ def load_token():
 
 
 # 前端用 API_VERSION 判斷後端是否夠新；STARTED_MTIME 用來偵測 server.py 改過但還沒重啟
-API_VERSION = 23
+API_VERSION = 24
 # Claude Code 登入 (OAuth) 失效時的錯誤訊息，例如 "Failed to authenticate: OAuth session expired and could not be refreshed"
 AUTH_ERROR = re.compile(r"failed to authenticate|oauth|not logged in|please run /login|invalid api key", re.I)
 STARTED_MTIME = os.path.getmtime(os.path.abspath(__file__))
@@ -423,17 +433,96 @@ def list_chats():
     return out
 
 
+def image_bytes(block):
+    src = block.get("source") if isinstance(block, dict) else None
+    if not isinstance(src, dict) or block.get("type") != "image" or src.get("type") != "base64":
+        return
+    mime = src.get("media_type")
+    if isinstance(mime, str) and mime in IMAGE_EXT and isinstance(src.get("data"), str) and src["data"]:
+        try:
+            return base64.b64decode(src["data"], validate=True), IMAGE_EXT[mime]
+        except ValueError:
+            pass
+
+
+def write_blob(directory, filename, raw):
+    path = os.path.join(directory, filename)
+    if os.path.isfile(path):
+        with open(path, "rb") as f:
+            if f.read() == raw:
+                return
+    tmp = tempfile.NamedTemporaryFile(dir=directory, delete=False)
+    try:
+        with tmp:
+            tmp.write(raw)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
+def store_image(raw, ext, name=""):
+    filename = "tool-" + hashlib.sha256(raw).hexdigest() + ext
+    write_blob(UPLOADS, filename, raw)
+    return {"type": "image", "url": "/uploads/" + filename,
+            "text": "[圖片 %s，%d KB]" % (name or filename, max(1, round(len(raw) / 1024)))}
+
+
+def compact_chat(chat, cid, raw=None):
+    """在 HISTORY_LOCK 內執行，先備份完整快照，再替換工具結果的圖片。"""
+    messages = chat["messages"]
+    if any(not isinstance(m, dict) or m.get("live") for m in messages):
+        return []
+    patches = []
+    for i, msg in enumerate(messages):
+        parts = msg.get("parts")
+        if not isinstance(parts, list):
+            continue
+        for j, part in enumerate(parts):
+            result = part.get("result") if isinstance(part, dict) else None
+            if not isinstance(result, list):
+                continue
+            for k, block in enumerate(result):
+                if not isinstance(block, dict) or "source" not in block:
+                    continue
+                if raw is None:
+                    raw = json.dumps(chat, ensure_ascii=False).encode()
+                if len(raw) * 5 < MAX_BODY * 4:
+                    return []
+                image = image_bytes(block)
+                if not image:
+                    continue
+                if not patches:
+                    folder = os.path.join(HISTORY, "backups")
+                    os.makedirs(folder, exist_ok=True)
+                    write_blob(folder, cid + "-" + uuid.uuid4().hex + ".json", raw)
+                result[k] = store_image(*image)
+                patches.append((i, j, k, result[k]))
+    return patches
+
+
 def read_chat(cid):
     p = chat_path(cid)
     if not p:
         return None
     with HISTORY_LOCK:
         try:
-            with open(p, encoding="utf-8") as f:
-                chat = json.load(f)
+            with open(p, "rb") as f:
+                raw = f.read()
+                chat = json.loads(raw)
             if not isinstance(chat, dict) or not isinstance(chat.get("messages"), list):
                 raise ValueError("對話格式錯誤")
             chat.setdefault("revision", 0)
+            if len(raw) * 5 >= MAX_BODY * 4 and type(chat["revision"]) is int:
+                try:
+                    if compact_chat(chat, cid, raw):
+                        chat["revision"] += 1
+                        atomic_json(p, chat)
+                except OSError as e:
+                    print("對話整理失敗", cid, e, file=sys.stderr)
+                    return raw
             return json.dumps(chat, ensure_ascii=False).encode("utf-8")
         except FileNotFoundError:
             return None
@@ -473,11 +562,19 @@ def change_chat(cid, revision, data=None, partial=False):
             return {}
         chat = dict(old if partial else {}, **data)
         chat.update(id=cid, revision=(current or 0) + 1)
+        patches = [] if partial else compact_chat(chat, cid)
         atomic_json(path, chat)
-        return {"revision": chat["revision"]}
+        return {"revision": chat["revision"], "images": patches}
 
 
 MAX_TITLE, MAX_DESC = 100, 20000
+
+
+def chat_pick(v):
+    """這個對話選的主要 agent 與模型：{lead: '' / 'gpt', leadModel: 'gpt:<名稱>', model: Claude 或 CLI 模式的模型}"""
+    if not isinstance(v, dict) or not all(isinstance(v.get(k, ""), str) for k in ("lead", "leadModel", "model")):
+        raise ValueError("pick 格式錯誤")
+    return {"lead": "gpt" if v.get("lead") == "gpt" else "", "leadModel": v.get("leadModel", "")[:120], "model": v.get("model", "")[:120]}
 
 
 def resolve_dir(path):
@@ -1016,6 +1113,64 @@ class ClientGone(Exception):
 CLIENT_GONE = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, ClientGone)
 
 
+class TooLarge(ValueError):
+    pass
+
+
+# ---------- 對話紀錄裡的工具內容 ----------
+MAX_KEEP = 20000     # 工具的輸入與結果，每段文字最多保留幾個字；網頁的結果只顯示前 8000 字
+
+
+def shorten(v):
+    """把太長的字串截短，dict / list 會往裡面找"""
+    if isinstance(v, str):
+        return v if len(v) <= MAX_KEEP else v[:MAX_KEEP] + "\n… (太長，後面 %d 字未存入對話)" % (len(v) - MAX_KEEP)
+    if isinstance(v, dict):
+        return {k: shorten(x) for k, x in v.items()}
+    return [shorten(x) for x in v] if isinstance(v, list) else v
+
+
+def slim_event(event, names):
+    """縮小 claude 事件裡工具的輸入與結果，圖片另存，PDF 換成檔名與大小，太長的文字截短。
+    只影響網頁的紀錄，模型自己看得到完整內容。names：{tool_use 的 id: 檔名}，由前面的事件累積"""
+    msg = event.get("message") if isinstance(event, dict) else None
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if not isinstance(content, list):
+        return event
+    for b in content:
+        if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
+            path = b["input"].get("file_path")
+            if isinstance(path, str):
+                names[b.get("id")] = re.split(r"[\\/]", path)[-1]
+    if event.get("type") != "user":
+        return dict(event, message=dict(msg, content=[
+            dict(b, input=shorten(b.get("input"))) if isinstance(b, dict) and b.get("type") == "tool_use" else b for b in content]))
+
+    def slim(blocks, name=""):
+        out = []
+        for b in blocks:
+            src = b.get("source") if isinstance(b, dict) else None
+            if isinstance(src, dict) and src.get("type") == "base64":
+                image = image_bytes(b)
+                if image:
+                    try:
+                        out.append(store_image(*image, name=name))
+                        continue
+                    except OSError as e:
+                        print("圖片儲存失敗", e, file=sys.stderr)
+                size = len(str(src.get("data") or "")) * 3 // 4
+                label = " ".join(x for x in ("圖片" if b.get("type") == "image" else "檔案", name or str(src.get("media_type") or "")) if x)
+                b = {"type": "text", "text": "[%s，%s，內容未存入對話]" % (
+                    label, "%.1f MB" % (size / 1048576) if size >= 1048576 else "%d KB" % max(1, round(size / 1024)))}
+            elif isinstance(b, dict) and isinstance(b.get("content"), list):
+                b = dict(b, content=slim(b["content"], names.get(b.get("tool_use_id"), "")))
+            out.append(shorten(b))
+        return out
+    event = dict(event, message=dict(msg, content=slim(content)))
+    event.pop("tool_use_result", None)      # 同一份結果的另一種格式，網頁沒有用到，裡面也有圖片
+    return event
+
+
 # ---------- 下一步建議 ----------
 # 回答完成後，另外用小模型建議接下來該處理的事項，顯示在輸入框。沒有工具、不留 session，不影響原本的對話
 SUGGEST_MODEL = "haiku"
@@ -1206,8 +1361,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if not 0 <= n <= MAX_UPLOAD * 2:
-            raise ValueError("payload too large")
+        if n < 0:
+            raise ValueError("Content-Length 不正確")
+        if n > MAX_BODY:
+            left = n if n <= MAX_DRAIN else 0   # 沒收完就回應並斷線，瀏覽器只會顯示 Failed to fetch
+            while left > 0:
+                got = len(self.rfile.read(min(left, 1 << 20)))
+                if not got:
+                    break
+                left -= got
+            raise TooLarge("%.1f MB，上限 %d MB" % (n / 1048576, MAX_BODY // 1048576))
         body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
         if not isinstance(body, dict):
             raise ValueError("需要 JSON 物件")
@@ -1307,7 +1470,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/uploads/"):
             name = os.path.basename(unquote(path[len("/uploads/"):]))
             ext = os.path.splitext(name)[1].lower()
-            ctype = {v: k for k, v in IMAGE_EXT.items()}.get(ext, "application/octet-stream")
+            # svg 標明類型才能用 <img> 顯示 (不會執行裡面的程式)；直接開網址仍然是下載
+            ctype = "image/svg+xml" if ext == ".svg" else {v: k for k, v in IMAGE_EXT.items()}.get(ext, "application/octet-stream")
             return self._file(os.path.join(UPLOADS, name), ctype, download=not is_image(name))
         self._json(404, {"error": "not found"})
 
@@ -1317,6 +1481,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             body = self._body()
+        except TooLarge as e:
+            return self._json(413, {"error": "內容太大 (%s)" % e})
         except Exception as e:
             return self._json(400, {"error": "bad request: %s" % e})
         if path == "/api/upload":
@@ -1354,9 +1520,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(e)})
             return self._json(200, self._gemini_status())
         m = re.match(r"^/api/chats/([A-Za-z0-9_-]{1,64})/meta$", path)
-        if m:   # 修改對話名稱、描述 (skill)、工作目錄；只更新有送來的欄位
+        if m:   # 修改對話名稱、描述 (skill)、工作目錄、選的模型；只更新有送來的欄位
             meta = {k: str(body.get(k) or "").strip()[:n]
                     for k, n in (("title", MAX_TITLE), ("description", MAX_DESC), ("cwd", 4096)) if k in body}
+            if "pick" in body:
+                try:
+                    meta["pick"] = chat_pick(body["pick"])
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)})
             return self._change_chat(m.group(1), body.get("revision"), meta, True)
         if path == "/api/assistant":   # 助理設定；只更新有送來的欄位
             changes = {}
@@ -1409,6 +1580,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "chat id 不合法"})
         try:
             body = self._body()
+        except TooLarge as e:
+            return self._json(413, {"error": "對話太大，無法儲存 (%s)。請先複製需要的內容，再開新對話繼續" % e})
         except Exception as e:
             return self._json(400, {"error": "bad request: %s" % e})
         if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
@@ -1688,8 +1861,8 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             group.kill()
 
-    def _codex_run(self, emit, group, body, model, session, prompt, attachments, cwd, mcp=None):
-        """執行一次 codex exec，用 emit 送出跟 claude 一樣的事件，回傳結束代碼"""
+    def _codex_run(self, emit, group, body, model, session, prompt, attachments, cwd, mcp=None, images=False):
+        """執行一次 codex exec，用 emit 送出跟 claude 一樣的事件，回傳結束代碼。images：顯示這次生成的圖片"""
         files = [p for p in attachments if not is_image(p)]
         if files:
             prompt += "\n\n[使用者附上了以下檔案，請讀取內容]\n" + "\n".join(
@@ -1709,11 +1882,29 @@ class Handler(BaseHTTPRequestHandler):
         if IS_WIN and not resumed:   # 續聊時 Codex 已經看過
             prompt = openai_codex.UTF8_HINT + (prompt or "請看附件")
         tr, errors = openai_codex.Translator(resumed), []
+        seen = set(openai_codex.generated_images(session)) if images else set()   # 續聊時之前生成的不再顯示
+
+        def show_images():
+            new = [p for p in openai_codex.generated_images(openai_codex.SESSION + tr.thread) if p not in seen] if images and tr.thread else []
+            seen.update(new)
+            lines = []
+            for p in new:
+                name = "%s_%s_gpt%s" % (time.strftime("%Y%m%d_%H%M%S"), uuid.uuid4().hex[:6], os.path.splitext(p)[1].lower())
+                try:
+                    shutil.copyfile(p, os.path.join(UPLOADS, name))
+                    lines.append("![生成的圖片](/uploads/%s)" % name)
+                except OSError as e:
+                    emit({"type": "stderr", "text": "圖片儲存失敗：%s" % e})
+            if lines:
+                emit({"type": "claude", "data": {"type": "assistant", "message": {
+                    "id": "images_" + uuid.uuid4().hex[:8], "content": [{"type": "text", "text": "\n\n".join(lines)}]}}})
 
         def on_event(ev):
             if ev["type"] == "claude":
+                if ev["data"].get("type") in ("turn.completed", "turn.failed"):
+                    show_images()
                 for out in tr.feed(ev["data"]):
-                    emit(out)
+                    emit(dict(out, data=slim_event(out["data"], {})) if out["type"] == "claude" else out)
             else:                       # codex 的 stderr 有很多無關的警告，失敗時才拿來當原因
                 errors.append(ev["text"])
         code = self._claude_run(on_event, group, cmd, cwd, env, (prompt or "請看附件").encode("utf-8"))
@@ -1803,6 +1994,7 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=feed, daemon=True).start()
         drainer = threading.Thread(target=drain, daemon=True)
         drainer.start()
+        names = {}
         for line in iter(proc.stdout.readline, b""):
             line = line.decode("utf-8", "replace").strip()
             if not line:
@@ -1812,7 +2004,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 emit({"type": "stderr", "text": line})
                 continue
-            emit({"type": "claude", "data": obj})
+            emit({"type": "claude", "data": slim_event(obj, names)})
         proc.stdout.close()
         code = proc.wait()
         if group.stopped:
@@ -1930,7 +2122,7 @@ class Handler(BaseHTTPRequestHandler):
                 tools="、".join("mcp__%s__ask_%s" % (DISCUSS_MCP, ai) for ai, _ in partners)))
         if agent["provider"] == "openai":
             return self._codex_run(emit, group, body, agent["model"], sessions.get(agent.get("session_key") or agent["id"]),
-                                   self.agent_prompt(agent, task, message), attachments, cwd, mcp)
+                                   self.agent_prompt(agent, task, message), attachments, cwd, mcp, agent.get("images"))
         cmd = self.claude_cmd(body, sessions.get(agent["id"]), agent)
         if mcp:
             cmd += ["--mcp-config", self.discuss_config(mcp), "--allowedTools", "mcp__" + DISCUSS_MCP]
@@ -1963,6 +2155,8 @@ class Handler(BaseHTTPRequestHandler):
             cmd += ["--resume", sid]
         for rule in (agent or {}).get("allowed_tools") or []:   # 這個 agent 專屬、不需確認就能用的工具
             cmd += ["--allowedTools", rule]
+        if (agent or {}).get("images"):
+            cmd += ["--allowedTools", uploads_rule()]
         skill = str(body.get("skill") or "").strip()[:MAX_DESC]
         if skill:   # 對話描述 → 附加系統提示 (寫成檔案，避免多行文字走命令列參數)
             fd, path = tempfile.mkstemp(prefix="cg_skill_", suffix=".md")

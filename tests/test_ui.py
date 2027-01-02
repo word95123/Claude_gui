@@ -150,7 +150,7 @@ node('gemini').click();ok('出現後可以點它直接對話',settings.graphTarg
 const add=(id,parts=[])=>{c.messages.push({role:'user',text:'q'},{role:'assistant',parts:[{kind:'route',agent:id,agents:[{id,name:id,state:'done'}]},...parts]});renderChat()};
 add('image',[{kind:'tool',id:'g1',ag:'image',name:'Bash',input:{command:'python C:/p/tools/gemini.py image x'},result:'r'}]);
 ok('這一輪沒參與就不亮',node('gemini').classList.contains('idle')&&!edgeOn('gemini')&&node('image').classList.contains('done')&&edgeOn('image'));
-ok('圖片處理呼叫 Gemini 算在 Claude 分頁',tabs().map(b=>b.dataset.tab).join()==='Claude'&&lanes()[0].textContent.includes('Gemini API'));
+ok('用工具呼叫 Gemini 算在 Claude 分頁',tabs().map(b=>b.dataset.tab).join()==='Claude'&&lanes()[0].textContent.includes('Gemini API'));
 add('chatgpt',[{kind:'tool',id:'o1',ag:'chatgpt',name:'Bash',input:{command:'python C:/p/tools/openai_chat.py ask x'},result:'r'}]);
 ok('ChatGPT 分支與分頁',node('chatgpt').classList.contains('done')&&edgeOn('chatgpt')&&!!node('gemini')&&tabs().map(b=>b.dataset.tab).join()==='ChatGPT'&&lanes()[0].textContent.includes('OpenAI API'));
 ok('展開外部分支時固定區不動',top_()===before);
@@ -202,12 +202,12 @@ cli('ChatGPT');ok('再切到 GPT 也記得',settings.model==='gpt:gpt-6.1');
 settings.mode='graph';applySettings();ok('圖形模式沒有 CLI 選單，只列 Claude 模型',$('#cliField').offsetWidth===0&&vis()==='claudeModels');
 settings.mode='claude';applySettings();ok('回到 CLI 模式仍是 GPT',$('#cli').value==='ChatGPT');
 ok('選了 GPT 仍可調整權限',$('#pmField').style.display===''&&$('#modeChip').textContent.includes('GPT CLI'));
-await go('hi');const c=cur();
+await go('hi');const c=cur();await W(()=>$('#msgs').textContent.includes('GPT-REPLY'));
 ok('回覆與工具顯示',$('#msgs').textContent.includes('GPT-REPLY')&&document.querySelectorAll('#msgs .tool').length===2&&!$('#msgs').textContent.includes('NOISE')&&!document.querySelector('#msgs .err'));
 ok('記住 Codex 的 session',c.sessionId.startsWith('codex:')&&c.gpt==='gpt:gpt-6.1');
 await go('/mcp');ok('GPT 的斜線指令在同一個對話執行',cur()===c&&document.querySelector('#msgs .term').textContent.includes('CODEX mcp list')&&c.sessionId.startsWith('codex:'));c.messages.splice(-2);
 await go('again');ok('同一對話續聊',cur()===c&&c.messages.length===4);
-await go('LIMIT');ok('錯誤不會顯示 Claude 登入提示',document.querySelector('#msgs .err')&&!$('#msgs').textContent.includes('claude auth login'));
+await go('LIMIT');await W(()=>document.querySelector('#msgs .err'));ok('錯誤不會顯示 Claude 登入提示',document.querySelector('#msgs .err')&&!$('#msgs').textContent.includes('claude auth login'));
 settings.model='';applySettings();ok('切回 Claude 會提示開新對話',inp.placeholder.includes('Claude 看不到'));
 await openChat(c);ok('切回對話時模型跟著切',settings.model==='gpt:gpt-6.1'&&$('#cli').value==='ChatGPT');
 const old={id:'oldgem',mode:'claude',title:'g',gemini:'gemini:gemini-3.8-flash',messages:[{role:'user',text:'q'},{role:'assistant',parts:[{kind:'text',text:'a'}]}]};store.chats.push(old);
@@ -453,6 +453,43 @@ lead('gpt');ok('GPT 主導時審核 AI 是 Claude',title()==='GPT 用量'&&!!rv.
 rb.click();ok('可以收起並記住',rv.hidden&&JSON.parse(localStorage.cg_settings).reviewUsage===false);
 """
 
+# 每個對話各自記得主要 agent 與模型
+PICKS = r"""
+await W(()=>GEM.configured&&!GPT.problem&&node('cl')&&document.activeElement===inp);agentById('cl').follow=true;
+const lead=x=>document.querySelector(`.glead[data-lead=${x}]`).click(),on=()=>document.querySelector('.glead[aria-checked=true]').dataset.lead;
+const model=v=>{$('#model').value=v;$('#model').onchange()},now=()=>on()+'/'+curModel(),idle=()=>W(()=>!saveQueue.size);
+const posts=[],of=window.fetch;window.fetch=(u,o)=>{if(String(u).endsWith('/meta'))posts.push(JSON.parse(o.body).pick);return of(u,o)};
+lead('gpt');model('gpt:gpt-6.1');await go('OLD 1');const A=cur();
+$('#newChat').click();lead('claude');model('opus');await go('OLD 2');const B=cur();
+ok('兩個對話不同',A!==B&&now()==='claude/opus',now());
+await openChat(A);ok('切回第一個仍是 GPT 與原本的模型',now()==='gpt/gpt:gpt-6.1'&&pmIsGpt(),now());
+await openChat(B);ok('切回第二個仍是 Claude 與原本的模型',now()==='claude/opus',now());
+// 沒有送出訊息，只換選擇也要記得
+await openChat(A);model('gpt:gpt-5-codex');await openChat(B);lead('gpt');lead('claude');model('sonnet');await openChat(A);await idle();
+ok('只換模型也記得',now()==='gpt/gpt:gpt-5-codex'&&posts.length>=2,now()+posts.length);
+await openChat(B);ok('B 也記得',now()==='claude/sonnet',now());
+// 等同重新整理：丟掉記憶體與瀏覽器設定，從伺服器重新讀取
+await idle();store.chats=[];settings.lead='';settings.leadModel='';settings.model='haiku';await refreshList();
+const a2=store.chats.find(x=>x.id===A.id),b2=store.chats.find(x=>x.id===B.id);ok('重新讀取的是新的物件',a2!==A&&!a2.messages);
+await openChat(a2);ok('重新載入後 A 正確',now()==='gpt/gpt:gpt-5-codex',now());
+await openChat(b2);ok('重新載入後 B 正確',now()==='claude/sonnet',now());
+await openChat(a2);$('#newChat').click();ok('新對話沿用畫面上的選擇',now()==='gpt/gpt:gpt-5-codex',now());
+// 執行中切換：背景的對話不受影響
+await openChat(b2);const slow=go('SLOW');await W(()=>G.agents.slow==='replying');await openChat(a2);lead('claude');lead('gpt');await openChat(b2);
+ok('執行中切走再切回',now()==='claude/sonnet'&&runs.has(b2.id),now());await stop();await slow;await idle();
+ok('執行中換別的對話不會存錯',b2.pick.lead===''&&a2.pick.lead==='gpt'&&!unsaved.size);
+// 以前的對話沒有 pick
+const old=(id,provider)=>({id,mode:'graph',title:id,messages:[{role:'user',text:'q'},{role:'assistant',parts:[{kind:'route',agent:'cl',agents:[{id:'cl',name:'Cl',state:'done',provider}]}]}]});
+const og=old('og','openai'),oc=old('oc','claude');store.chats.push(og,oc);
+await openChat(og);ok('舊對話依執行紀錄判斷 GPT',on()==='gpt');await openChat(oc);ok('舊對話依執行紀錄判斷 Claude',on()==='claude');
+// CLI 模式：同一家的不同模型也分開
+$('#newChat').click();settings.mode='claude';settings.model='gpt:gpt-6.1';applySettings();await go('hi');const C=cur();
+$('#newChat').click();model('gpt:gpt-5-codex');await go('hi');const D=cur();
+await openChat(C);ok('CLI 模式的模型也分開',C!==D&&curModel()==='gpt:gpt-6.1',curModel());await openChat(D);ok('CLI 切回',curModel()==='gpt:gpt-5-codex',curModel());
+settings.model='opus';keepPick(true);ok('換成另一家不會改到這個對話',D.pick.model==='gpt:gpt-5-codex');
+await openChat(a2);ok('不同模式之間也正確',now()==='gpt/gpt:gpt-5-codex'&&settings.mode==='graph',now());
+"""
+
 # 多個對話同時執行；草稿與附件各自保留
 PARALLEL = r"""
 await W(()=>GEM.configured&&node('cl')&&document.activeElement===inp);
@@ -509,6 +546,23 @@ ok('儲存後刪除',!(await apiJson('/api/chats')).chats.some(x=>x.id==='queue'
 AS={last:{at:Date.now(),text:'## 重點\n摘要\n## 天氣\n晴'},approved:['WebSearch'],allowed_tools:[]};
 asDenied=['mcp__unknown__write','WebSearch'];asRender();
 ok('摘要分類與授權',$('#asTabs').children.length===2 && document.querySelectorAll('.asdeny button').length===1);
+{const big={id:'big',title:'t',messages:[{role:'user',text:'x'.repeat(41*1048576)}]};store.chats.push(big);await saveChat(big);
+ok('對話太大時說明原因',$('.hint').textContent.startsWith('⚠ 對話太大，無法儲存')&&!$('.hint').textContent.includes('fetch'),$('.hint').textContent);}
+{const img={type:'image',url:'/uploads/tool-'+'a'.repeat(64)+'.png'};
+ok('工具圖片可顯示',resultImages([img]).includes(withTok(img.url)));
+ok('舊圖可顯示',resultImages([{type:'image',source:{type:'base64',media_type:'image/png',data:'QUJD'}}]).includes('data:image/png;base64,QUJD'));
+ok('不向外部網址傳送 token',!resultImages([{type:'image',url:'https://example.com/'}]));}
+{const mk=mb=>({id:'sz'+mb,title:'t',mode:'graph',messages:[{role:'user',text:'x'.repeat(mb*1048576)}]}),hint=()=>$('.hint').textContent;
+ok('沒存到的對話會記住',unsaved.has('big')&&!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));unsaved.clear();
+ok('都存好了就不詢問',window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+const a=mk(31);await saveChat(a);ok('快滿時提醒',hint().includes('31 MB')&&!unsaved.size,hint());
+await saveChat(mk(1));ok('小的對話不提醒',!hint().includes('⚠'),hint());
+let said='',sent=0;const of=window.fetch,oa=window.alert;window.alert=m=>{said=m};window.fetch=(u,o)=>{if(u==='/api/chat')sent++;return of(u,o)};
+const f=mk(39);store.chats.push(f);setCurrent(f.id);await go('再做一件事');
+ok('滿了就不執行，文字保留',said.includes('快滿了')&&sent===0&&inp.value==='再做一件事'&&f.messages.length===1&&!runs.size,said);
+window.alert=oa;window.fetch=of;inp.value='';setCurrent(null);
+const st={},am={parts:[]};for(let i=0;i<4;i++)handle({type:'output',text:'y'.repeat(100000)+i},{id:'q'},am,st);
+ok('Shell 輸出有上限，保留最後',am.parts[0].text.length<250100&&am.parts[0].text.endsWith('3'),am.parts[0].text.length);}
 ok('當天快取',sameDay(AS.last.at, Date.now())&&!sameDay(0, Date.now()));
 """, timeout=15))
 
@@ -541,6 +595,11 @@ ok('當天快取',sameDay(AS.last.at, Date.now())&&!sameDay(0, Date.now()));
     def test_chatgpt_panel(self):
         os.remove(openai_codex.KEY_FILE)
         self.check(run_page(GPT_PAGE))
+
+    def test_picks_per_chat(self):
+        with open(providers.KEY_FILE, "w") as f:
+            f.write(base.GOOD)
+        self.check(run_page(PICKS))
 
     def test_usage_follows_ai(self):
         self.check(run_page(USAGE_PAGE))

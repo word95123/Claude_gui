@@ -15,7 +15,7 @@ services:
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}   # Claude 登入 (在主機執行 claude setup-token 取得)
       CLAUDE_GUI_TOKEN: ${CLAUDE_GUI_TOKEN:-}                 # 網頁的存取密碼
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}                     # 圖片處理 agent (tools/gemini.py)
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}                     # 選用：Gemini agent 與 AI 討論
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - ./history:/app/history          # 對話紀錄 (跟 Windows 版共用同一份)

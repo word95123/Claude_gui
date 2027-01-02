@@ -627,22 +627,36 @@ function mutateChat(c, method, data){
     }
     const payload = JSON.parse(snapshot);
     if (method === 'PUT'){
-      for (const key of ['title','description','cwd']) payload[key] = c[key];
+      for (const key of ['title','description','cwd','pick']) payload[key] = c[key];
     }
     payload.revision = c.revision;
     const res = await apiJson(url + (method === 'POST' ? '/meta' : ''), {method, body:JSON.stringify(payload)});
     c.revision = res.revision;
-    if (method === 'POST') Object.assign(c, data);
+    for (const [i,j,k,ref] of res.images || []){
+      const result = c.messages[i]?.parts?.[j]?.result;
+      if (!runs.has(c.id) && result?.[k]?.source?.data === payload.messages[i].parts[j].result[k].source.data)
+        result[k] = ref;
+    }
+    if (method === 'POST'){ const {pick, ...rest} = data; Object.assign(c, rest); }   // pick 選的當下就更新了，排隊期間可能又換過
   });
   saveQueue.set(c.id, task);
   return task.finally(()=>{ if (saveQueue.get(c.id) === task) saveQueue.delete(c.id); });
 }
+// 伺服器一則對話最多存 40 MB (server.py 的 MAX_BODY)。快滿時先提醒，滿了就不再執行，避免跑完才發現存不進去
+const CHAT_WARN = 30 * 1048576, CHAT_FULL = 38 * 1048576;
+const chatBytes = c => new Blob([JSON.stringify(c, noEl)]).size;
+const unsaved = new Set();   // 儲存失敗的對話，內容只在這個分頁裡
+window.addEventListener('beforeunload', e => { if (unsaved.size){ e.preventDefault(); e.returnValue = ''; } });
 async function saveChat(c){
   if (!c?.messages) return;
   c.updated = Date.now();
-  try { await mutateChat(c, 'PUT', c); saveWarn(null); }
-  catch(e){
-    saveWarn('對話儲存失敗: ' + e.message);
+  try {
+    await mutateChat(c, 'PUT', c); unsaved.delete(c.id);
+    const n = chatBytes(c);
+    saveWarn(n > CHAT_WARN ? `這個對話已經 ${(n / 1048576).toFixed(0)} MB，上限 40 MB，建議開新對話繼續` : null);
+  } catch(e){
+    if (!removedChats.has(c)) unsaved.add(c.id);
+    saveWarn(e.status === 413 ? e.message : '對話儲存失敗: ' + e.message);   // 413：對話太大，伺服器的訊息已經說明怎麼處理
     if (e.status === 409 && confirm(e.message + '。下載本機對話副本？')){
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(c,noEl)], {type:'application/json'}));
@@ -658,7 +672,7 @@ async function loadChat(c){
   return c;
 }
 async function deleteChat(c){
-  try { await mutateChat(c, 'DELETE'); }
+  try { await mutateChat(c, 'DELETE'); unsaved.delete(c.id); }
   catch(e){ alert('刪除失敗: ' + e.message); return false; }
   store.chats = store.chats.filter(x => x !== c);
   return true;
@@ -773,7 +787,17 @@ const toolArg = (name, inp) => {
   if (!inp) return '';
   return inp.command || inp.file_path || inp.path || inp.pattern || inp.url || inp.query || inp.description || JSON.stringify(inp);
 };
-const resultText = r => typeof r === 'string' ? r : Array.isArray(r) ? r.map(x => x.type === 'text' ? x.text : x.type === 'image' ? '[圖片]' : JSON.stringify(x)).join('\n') : JSON.stringify(r, null, 2);
+function resultImages(r){
+  if (!Array.isArray(r)) return '';
+  return r.map(b => {
+    if (b?.type !== 'image') return '';
+    const s = b.source;
+    const url = /^\/uploads\/tool-[a-f0-9]{64}\.(png|jpg|gif|webp|bmp)$/.test(b.url) ? withTok(b.url)
+      : s?.type === 'base64' && /^image\/(png|jpeg|gif|webp|bmp)$/.test(s.media_type) ? 'data:'+s.media_type+';base64,'+s.data : '';
+    return url ? '<img loading="lazy" style="max-width:100%;display:block" alt="工具圖片" src="'+esc(url)+'">' : '';
+  }).join('');
+}
+const resultText = r => typeof r === 'string' ? r : Array.isArray(r) ? r.map(x => x.type === 'text' ? x.text : x.type === 'image' ? (x.text || '[圖片]') : JSON.stringify(x)).join('\n') : JSON.stringify(r, null, 2);
 const clip = (s, n=8000) => s && s.length > n ? s.slice(0,n) + `\n… (省略 ${s.length-n} 字)` : (s || '');
 
 // 一次執行花的 token。只能用 result.usage：續接對話時 modelUsage / total_cost_usd 是整段 session 的累計
@@ -835,7 +859,7 @@ function partsHtml(parts, msg){
       h += `<details class="tool" data-k="${esc((p.ag || '') + '/' + p.id)}"><summary><span class="st ${st}"></span><span class="n">${esc(p.name)}</span><span class="a">${esc(String(toolArg(p.name,p.input)).slice(0,200))}</span></summary><div class="bd">`
         + `<pre><code>${esc(JSON.stringify(p.input, null, 2) || '')}</code></pre>`
         + (kids.length ? `<div class="sublog">${partsHtml(kids, msg)}</div>` : '')
-        + (p.result !== undefined ? `<pre><code>${esc(clip(resultText(p.result)))}</code></pre>` : '')
+        + (p.result !== undefined ? `<pre><code>${esc(clip(resultText(p.result)))}</code></pre>${resultImages(p.result)}` : '')
         + `</div></details>`;
     }
     else if (p.kind === 'term') h += `<div class="term">${esc(p.text) || '<span style="opacity:.5">(無輸出)</span>'}</div>`;
@@ -1323,7 +1347,7 @@ async function setGemKey(key){
   finally { btn.disabled = $('#gemRemove').disabled = false; }
 }
 $('#gemForm').onsubmit = e => { e.preventDefault(); const k = $('#gemKey').value.trim(); if (k) setGemKey(k); };
-$('#gemRemove').onclick = () => { if (confirm('移除已儲存的 Gemini API key？圖片處理 agent 也會無法使用。')) setGemKey(''); };
+$('#gemRemove').onclick = () => { if (confirm('移除已儲存的 Gemini API key？')) setGemKey(''); };
 // Gemini 不記得之前的對話，每次都附上這則對話的文字與附件檔名
 const userTurn = m => ({role: 'user', text: m.text || '',
   files: [...(m.images || []), ...(m.files || []).map(f => f.url)].map(u => decodeURIComponent(u.split('/').pop()))});
@@ -1627,7 +1651,7 @@ function nodeHtml(id, icon, name, desc, x, y){
 
 // ---------- 外部 agent (Gemini、ChatGPT) ----------
 // 平常不顯示；使用者在訊息裡點名、由中繼分派過去之後，才在這個對話顯示分支，可以點它繼續對話。
-// 只看分派紀錄，所以圖片處理 agent 用工具呼叫 Gemini 不算
+// 只看分派紀錄，所以 agent 用工具呼叫 Gemini 不算
 const agentFamily = (a, r) => ({gemini: 'Gemini', openai: 'ChatGPT'})[runsOn(a, r)] || (a.id === 'chatgpt' ? 'ChatGPT' : 'Claude');
 const isExt = a => a.provider !== 'claude' || a.id === 'chatgpt';   // 看設定，不看目前由誰執行
 var gExtKey = '';
@@ -1871,17 +1895,47 @@ function showRoute(p, live){
 function pickLead(id){
   if (curRun()) return;   // 執行中不能換
   if (id === 'gpt' && GPT.problem) return openGptSetup();
-  settings.lead = id === 'gpt' ? 'gpt' : ''; saveSettings(); applySettings(); inp.focus();
+  settings.lead = id === 'gpt' ? 'gpt' : ''; keepPick(true); saveSettings(); applySettings(); inp.focus();
 }
 function pickTarget(id){
   settings.graphTarget = id === 'router' ? '' : id;
   saveSettings(); applySettings(); inp.focus();
 }
+// 每個對話各自記得選的主要 agent 與模型 (c.pick，存在對話檔)。settings 裡的是目前畫面上的選擇，新對話沿用它
+const claudePick = () => famOf(settings.model) === 'Claude' ? settings.model || '' : '';
+function keepPick(save){
+  const c = cur(), mode = settings.mode || 'claude';
+  if (!c?.messages || c.mode !== mode || mode === 'shell') return;
+  if (mode === 'claude' && c.messages.length && chatFam(c) !== famOf(settings.model)) return;   // 換了另一家，送出會開新對話，不算這個對話的選擇
+  const pick = {lead: leadGpt() ? 'gpt' : '', leadModel: settings.leadModel || '', model: mode === 'graph' ? claudePick() : settings.model || ''};
+  if (JSON.stringify(pick) === JSON.stringify(c.pick)) return;
+  c.pick = pick;
+  if (save && (c.revision != null || saveQueue.has(c.id))) mutateChat(c, 'POST', {pick}).catch(e => saveWarn('模型選擇儲存失敗: ' + e.message));
+}
+// 以前的對話沒有 pick：看最後一輪跟著主要 agent 的 agent 是誰執行的；看不出來就回傳 null
+function pastLead(c){
+  for (const m of [...c.messages].reverse()){
+    const ran = ((m.parts || []).findLast(p => p.kind === 'route')?.agents || []).filter(a => a.provider !== 'gemini' && agentById(a.id)?.follow !== false);
+    if (ran.length) return ran.some(a => a.provider === 'openai') ? 'gpt' : '';
+  }
+  return null;
+}
+function applyPick(c){
+  if (!c.messages) return;   // 還沒載入，載入後會再呼叫一次
+  const p = c.pick;
+  if (c.mode === 'graph'){
+    const lead = p ? p.lead : pastLead(c);
+    if (lead !== null) settings.lead = lead;
+    if (p){ settings.leadModel = p.leadModel; if (p.model !== claudePick()) settings.model = p.model; }
+  } else if (c.mode === 'claude' && c.messages.length){   // 一定要是這個對話原本那一家，否則送出會開新對話
+    if (p && famOf(p.model) === chatFam(c)) settings.model = p.model;
+    else if (c.gemini || c.gpt || famOf(settings.model) !== 'Claude') settings.model = c.gemini || c.gpt || '';
+  }
+}
 function applyChatMode(){
   const c = cur(); if (!c || !c.mode) return;
   settings.mode = c.mode;
-  // 對話載入後，模型選單跟著切到這個對話用的那一家
-  if (c.mode === 'claude' && c.messages?.length && chatFam(c) !== famOf(settings.model)) settings.model = c.gemini || c.gpt || '';
+  applyPick(c);
   saveSettings(); applySettings();
 }
 async function openChat(c){
@@ -1940,7 +1994,7 @@ $('#model').onchange = () => {
   if ($('#model').value === 'setup-gpt') return openGptSetup();   // 授權失效，模型維持原本的選擇
   if (settings.mode === 'graph' && leadGpt()) settings.leadModel = $('#model').value;
   else settings.model = $('#model').value;
-  saveSettings(); applySettings();
+  keepPick(true); saveSettings(); applySettings();
 };
 $('#cwd').onchange = () => {
   const p = changeCwd(cur(), $('#cwd').value.trim()).finally(() => { if (cwdChange === p) cwdChange = null; });
@@ -2061,11 +2115,13 @@ async function send(){
     c = {id: uid(), title: '', mode, messages: [], sessionId: null, agentSessions: {}, cwd, updated: Date.now()};
     store.chats.unshift(c); setCurrent(c.id);
   }
+  if (chatBytes(c) > CHAT_FULL){ alert('這個對話快滿了 (上限 40 MB)，再執行可能會存不進去。請開新對話繼續，輸入的文字會保留'); return; }
   c.mode = mode;
   c.gemini = gem ? model : '';   // 這個對話最後使用的 Gemini 模型；空字串 = 不是 Gemini
   c.gpt = gpt ? model : '';
   const history = gem ? gemHistory(c) : undefined, histories = mode === 'graph' ? agentHistories(c) : undefined;
   const routeHist = mode === 'graph' && !gTarget() ? routeHistory(c) : undefined;
+  keepPick();   // 跟著下面的 saveChat 一起存
   c.cwd = c.cwd || cwd;  // 舊對話第一次執行時固定下來，之後改預設目錄不會影響它
   if (!c.title) c.title = (text || imgs.find(i => !i.isImg)?.name || '圖片').slice(0, 40);
   const um = {role:'user', text, images: imgs.filter(i => i.isImg).map(i => i.url),
@@ -2119,7 +2175,9 @@ function handle(ev, c, am, st){
   if (ev.type === 'exit') st.exitCode = ev.code;
   if (ev.type === 'output'){
     if (!st.term){ st.term = {kind:'term', text:''}; am.parts.push(st.term); }
-    st.term.text += ev.text; return;
+    st.term.text += ev.text;
+    if (st.term.text.length > 250000) st.term.text = '… (輸出太長，只保留最後的部分)\n' + st.term.text.slice(-200000);
+    return;
   }
   // 圖形模式的事件都帶 ev.agent：每個 agent 有自己的解析狀態 s，產生的 part 用 ag 標記是誰的
   const s = ev.agent ? st.ag[ev.agent] : st;
@@ -2419,7 +2477,7 @@ window.addEventListener('focus', async () => {
   const c = cur();
   if (!c){ if (store.current) setCurrent(null); renderChat(); return; }
   if (c !== before || !c.messages){
-    try { await loadChat(c); } catch(e){ setCurrent(null); }
+    try { await loadChat(c); applyChatMode(); } catch(e){ setCurrent(null); }
     renderChat();
   } else renderList();
 });

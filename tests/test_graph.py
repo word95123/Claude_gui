@@ -37,6 +37,10 @@ elif "建議使用者接下來最值得處理的一件事" in text:
     out({"result": "NONE" if "THANKS" in text else "「幫我補上測試」\n多餘的說明", "is_error": "BROKEN" in text or not ok})
 else:
     time.sleep(20 if "SLOW" in text else 1)
+    if "IMAGE" in text:
+        img = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD" * 100000}}
+        out({"type": "assistant", "message": {"id": "i", "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"n": 1, "content": "w" * 30000, "file_path": "C:\\\\\\\\p\\\\\\\\a.png"}}]}})
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1", "content": [img, {"type": "text", "text": "KEEP" + "k" * 30000}]}]}, "tool_use_result": {"file": {"base64": "QUJD" * 100000}}})
     out({"type": "assistant", "session_id": "abcdef12-1", "message": {"id": "m", "content": [{"type": "text", "text": "CLAUDE-REPLY"}]}})
     out({"type": "result", "subtype": "success", "session_id": "abcdef12-1"})
 ''')
@@ -161,6 +165,22 @@ class GraphTest(unittest.TestCase):
             server.CLAUDE = old
             server.MODELS_CACHE.clear()
         self.assertEqual(call("/api/models?ai=x")[0], 400)
+
+    def test_images_are_not_forwarded(self):
+        for kw in ({"mode": "claude", "model": ""}, {"mode": "graph", "target_agent": "cl"}):
+            text = call("/api/chat", dict({"message": "IMAGE", "cwd": TMP.name}, **kw))[1]
+            self.assertNotIn("QUJDQUJD", text)
+            ev = [json.loads(x[6:]) for x in text.split("\n\n") if x.startswith("data: ")]
+            res = [e["data"] for e in ev if e["type"] == "claude" and e["data"]["type"] == "user"][0]["message"]["content"][0]
+            image = res["content"][0]
+            self.assertEqual(image["text"], "[圖片 a.png，293 KB]")
+            with base.urllib.request.urlopen(base.GUI + image["url"]) as response:
+                self.assertEqual(response.read(), b"ABC" * 100000)
+            inp = [e["data"] for e in ev if e["type"] == "claude" and e["data"]["type"] == "assistant"][0]["message"]["content"][0]["input"]
+            self.assertEqual(inp["n"], 1)
+            for s, head in ((res["content"][1]["text"], "KEEPk"), (inp["content"], "www")):   # 太長的文字截短並註明
+                self.assertTrue(s.startswith(head) and "未存入對話" in s and len(s) < 20100, len(s))
+            self.assertEqual(res["tool_use_id"], "r1")
 
     def test_suggest(self):
         ask = lambda reply: call("/api/suggest", {"user": "100% {x}", "reply": reply})

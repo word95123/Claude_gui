@@ -40,7 +40,7 @@
 - **斜線指令**：輸入 `/help` 看目前的 CLI 支援哪些。GPT 有 `/status`、`/mcp`、`/plugin`、`/features`、`/doctor` 等，會執行對應的 `codex` 子指令；Claude 可直接輸入 `/context`、`/cost`、`/model`、skills 等（交給 `claude -p`，不花費額度）；`/plugin`、`/mcp list`、`/doctor` 這類互動式指令會改用對應的 CLI 子指令執行（例如 `/plugin install frontend-design@claude-plugins-official` → `claude plugin install …`）。輸入 `/help` 看完整用法
 - **多輪對話**：用 `--resume <session_id>` 接續同一個 Claude session
 - **下一步建議**：輸入框下方的 💡 開關（預設關閉）。開啟後，回答完成時會在輸入框以灰字顯示建議接著處理的事項（例如還沒完成或待確認的工作），按 Tab 採用。每次回答會多呼叫一次 Claude Haiku，GPT、Gemini 的對話內容也會送到 Claude；Shell 模式沒有這個功能
-- **圖形模式（多 agent）**：最上面選 Claude（預設）或 ChatGPT 當主要 agent，由「中繼」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
+- **圖形模式（多 agent）**：最上面選 Claude（預設）或 ChatGPT 當主要 agent（每個對話各自記得），由「中繼」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令
 - **圖片與檔案**：貼上、拖曳或點 📎 上傳（單檔上限 20MB）。圖片會顯示預覽；其他檔案（文件、程式碼、CSV、PDF…）以檔案卡片顯示，Claude 會依檔案類型讀取。Word 檔（`.docx`；`.doc`、`.rtf`、`.odt` 需要本機裝有 Microsoft Word）上傳時會自動轉出一份 `.txt`，讓 Claude 不需額外權限就能讀取內容。Shell 模式下附件路徑在 `$FILES`，圖片另外在 `$IMAGES`
 - **可調整**：權限模式、模型
@@ -91,7 +91,7 @@ flowchart TD
 ```
 
 - **AI 討論**（虛線）只在這些條件都成立時才會掛上：開關已開啟、只分派給一個 agent、該 agent 的 `discuss` 為 `true`、有審查者可用
-- **圖片處理 agent** 由 Claude 執行，再用 shell 呼叫 `tools/gemini.py`
+- **圖片處理 agent** 跟著主要 agent：Claude 寫 SVG 到 `uploads/`；Codex 用內建生圖工具，`server.py` 再把圖片複製到 `uploads/`
 
 ### 一則訊息的流程
 
@@ -111,7 +111,7 @@ flowchart TD
 - Python 3.8+
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 已安裝並登入，`claude` 指令在 PATH 中。圖形模式與助理一定需要它；沒有的話只能用 Shell 模式，以及 CLI 模式的 GPT
 - 選用：[Codex CLI](https://developers.openai.com/codex/cli)，使用 ChatGPT 時需要
-- 選用：Gemini API key，使用 Gemini 與圖片處理時需要
+- 選用：Gemini API key，使用 Gemini 時需要
 
 ## 啟動
 
@@ -209,7 +209,7 @@ Claude 與 GPT 的權限分開記，選單會隨目前執行的 AI 切換；GPT 
    路徑依模型分頁（Claude / Gemini / ChatGPT），這一輪有用到的才出現
 4. Gemini agent 平常不顯示；在訊息裡點名（例如「請 Gemini 回答…」）就會分派過去，並在這個對話顯示分支，可點它繼續對話；開新對話時收回
 5. 點關係圖上的 agent 可以直接對它說話，不經過分派；點中繼恢復自動分派
-6. 點最上面的 Claude / ChatGPT 切換主要 agent：沒有指定 `provider`、也沒有 `allowed_tools` 的 agent 會跟著換（圖片處理固定用 Claude）。兩邊的記憶分開，中途切換時看不到對方的內容。權限也分開。自動分派給另一家執行的 agent（例如 GPT 主導時的圖片處理）時，用兩邊較嚴格的權限
+6. 點最上面的 Claude / ChatGPT 切換主要 agent：沒有指定 `provider`、也沒有 `allowed_tools` 的 agent 會跟著換（包含圖片處理）。兩邊的記憶分開，中途切換時看不到對方的內容。權限也分開。自動分派給另一家執行的 agent（例如 GPT 主導時、設定了 `allowed_tools` 而固定用 Claude 的 agent）時，用兩邊較嚴格的權限
 
 每個 agent 在同一則對話裡各自保有記憶，彼此看不到對方的內容。自動分派時每則訊息會多一次 `claude` 呼叫。
 
@@ -229,7 +229,8 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 | `agents[].discuss` | 選填，`true` 表示動手前先請其他 AI 審查方案（對有指定 `provider` 為 `gemini`、`openai` 的 agent 無效），見下方「AI 討論」 |
 | `agents[].discuss_rounds` | 選填，每個 AI 最多審查幾次（1～5，預設 1），`discuss` 為 `true` 時才有作用 |
 | `agents[].model` | 選填，該 agent 專用的模型 |
-| `agents[].allowed_tools` | 選填，不需確認就能用的工具，例如只放行 `python {BASE}/tools/gemini.py` |
+| `agents[].allowed_tools` | 選填，不需確認就能用的工具，例如 `Bash(python {BASE}/tools/gemini.py:*)`；有設定就固定用 Claude |
+| `agents[].images` | 選填，`true` 表示會產生圖片，見「圖片處理 agent」 |
 
 `instructions` 和 `allowed_tools` 裡的 `{BASE}` 會被換成專案目錄。
 
@@ -259,7 +260,7 @@ agent 定義在 `agents.json`，修改後不用重啟伺服器，重新整理網
 Gemini 用在「AI 討論」和圖形模式的「✨ Gemini」agent（純聊天，不能改檔或執行指令；可附圖片與文字類檔案）。CLI 模式目前只接 Claude 和 GPT，以前的 Gemini 對話仍可打開續聊。
 
 1. 到 [Google AI Studio](https://aistudio.google.com/apikey) 取得 API key
-2. 點右上角的 MCP 圖示，在「🔑 Gemini」貼上 key，驗證成功後會存到 `gemini_key.txt`（明文，已加入 `.gitignore`），圖片處理 agent 也會共用。Docker 請改用環境變數 `GEMINI_API_KEY`
+2. 點右上角的 MCP 圖示，在「🔑 Gemini」貼上 key，驗證成功後會存到 `gemini_key.txt`（明文，已加入 `.gitignore`）。Docker 請改用環境變數 `GEMINI_API_KEY`
 3. 要直接問 Gemini：在圖形模式的訊息裡點名 Gemini。使用的模型在 `agents.json` 設定；免費額度以 AI Studio 顯示為準
 
 訊息、附件與同一對話的先前內容會送到 Google，請勿傳送機密資料。
@@ -286,13 +287,16 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
 - 兩種方式不會自動切換。訂閱額度用完只會提示，不會改用 API 計費
 - 授權只能在執行伺服器的電腦上設定；訂閱模式也只有這台電腦的瀏覽器可以使用
 
-## 圖片處理 agent (Gemini)
+## 圖片處理 agent
 
-圖形模式裡的「🎨 圖片處理」agent 會透過 `tools/gemini.py` 呼叫 Google Gemini 來生成圖片、修改圖片或看圖回答問題，生成的圖片存在 `uploads/` 並直接顯示在對話裡。
+圖形模式裡的「🎨 圖片處理」agent 跟著主要 agent，用目前選的模型自己看圖、生成與修改圖片，不呼叫 Gemini，也不需要 Gemini key。圖片存在 `uploads/` 並直接顯示在對話裡。
 
-1. 到 [Google AI Studio](https://aistudio.google.com/apikey) 取得 API key
-2. 把 key 存成專案根目錄的 `gemini_key.txt`（已加入 `.gitignore`），或設定環境變數 `GEMINI_API_KEY` 後重新啟動伺服器
-3. 換模型：設定環境變數 `GEMINI_IMAGE_MODEL`（預設 `gemini-3.1-flash-image`）或 `GEMINI_TEXT_MODEL`（預設 `gemini-3.5-flash-lite`）
+| 主要 agent | 生成方式 | 適合 |
+|---|---|---|
+| Claude | 沒有生圖功能，用程式碼畫成 SVG | 圖示、插畫、示意圖；不能生成寫實照片，也不能替換照片裡的物件 |
+| ChatGPT | Codex 內建的生圖工具，存成點陣圖 | 照片、繪圖、修改現有圖片 |
+
+`agents.json` 的 `images: true` 讓 agent 不需確認就能寫入 `uploads/`（Claude），並把 Codex 生成的圖片顯示在對話裡。
 
 ## OpenAI 工具 (tools/openai_chat.py)
 
@@ -350,8 +354,8 @@ CLI 模式的「GPT (Codex)」，以及圖形模式最上面選 ChatGPT 當主�
 | POST | `/api/stop` | 停止執行中的 run |
 | POST | `/api/upload` | 上傳圖片或任何檔案（base64 data URL，上限 20MB） |
 | GET | `/api/chats` | 對話列表 |
-| GET / PUT / DELETE | `/api/chats/<id>` | 讀取 / 儲存 / 刪除對話。建立時省略 revision，更新時在 JSON 帶入讀取時的 revision，刪除用 ?revision=版本號。版本衝突回 409 |
-| POST | `/api/chats/<id>/meta` | 修改對話的名稱、描述、工作目錄（`title` / `description` / `cwd`，只更新有送的欄位，既有對話必須帶 revision，成功後使用回傳的新版本） |
+| GET / PUT / DELETE | `/api/chats/<id>` | 讀取 / 儲存 / 刪除對話。建立時省略 revision，更新時在 JSON 帶入讀取時的 revision，刪除用 ?revision=版本號。版本衝突回 409；超過 40 MB 回 413。工具讀到的圖片另存於 uploads/，對話只記路徑及顯示資訊，太長的工具輸入與結果會截短 |
+| POST | `/api/chats/<id>/meta` | 修改對話的名稱、描述、工作目錄、選的模型（`title` / `description` / `cwd` / `pick`，只更新有送的欄位，既有對話必須帶 revision，成功後使用回傳的新版本） |
 | POST | `/api/cwd` | 檢查目錄是否存在；帶 `create: true` 會建立 |
 | GET | `/uploads/<name>` | 讀取上傳的檔案（圖片直接顯示，其他檔案一律以下載方式回傳） |
 
@@ -364,7 +368,7 @@ providers.py        Gemini 聊天（API key、模型清單、串流）
 static/index.html   前端介面
 agents.json         圖形模式的 agent 定義
 tools/ai_mcp.py     AI 討論的 MCP server（請 Claude、ChatGPT、Gemini 審查方案）
-tools/gemini.py     呼叫 Gemini（問答、看圖、生圖）
+tools/gemini.py     呼叫 Gemini（問答、看圖、生圖）；內建的 agent 不使用
 tools/openai_chat.py  呼叫 OpenAI（問答、看圖、生圖）
 tests/              自動測試
 docs/               說明文件與截圖

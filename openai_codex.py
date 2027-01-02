@@ -380,6 +380,19 @@ def command(cwd, permission, model="", session="", images=(), mcp=None, isolated
     return cmd + ["--image=" + p for p in images] + ["-"], env
 
 
+def generated_images(session):
+    """Codex 內建生圖工具在這個 session 存下的圖片 (依時間排序)。--json 事件不含圖片內容，只能從它的資料夾拿"""
+    if not (isinstance(session, str) and re.fullmatch(re.escape(SESSION) + r"[0-9a-fA-F\-]{8,64}", session)):
+        return []
+    home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    folder = os.path.join(home, "generated_images", session[len(SESSION):])
+    try:
+        found = [e for e in os.scandir(folder) if e.is_file() and os.path.splitext(e.name)[1].lower() in (".png", ".jpg", ".jpeg", ".webp")]
+        return [e.path for e in sorted(found, key=lambda e: e.stat().st_mtime)]
+    except OSError:
+        return []
+
+
 class Translator:
     """codex exec --json 的事件 → 跟 claude stream-json 一樣的事件，前端用同一套程式顯示"""
 

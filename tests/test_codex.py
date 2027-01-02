@@ -7,6 +7,8 @@ import os
 import threading
 import time
 import unittest
+import urllib.request
+from unittest.mock import patch
 
 import test_graph as graph
 from test_gemini import CODEX_HOME, GOOD, TMP, call, chat, openai_codex, put, server
@@ -200,6 +202,53 @@ class CodexTest(unittest.TestCase):
         finally:
             server.AGENTS_FILE = old
 
+    def test_image_agent(self):
+        """圖片處理：Claude 只多放行寫入 uploads/；GPT 生成的圖片複製到 uploads/ 並顯示，續聊時不重複"""
+        old, server.AGENTS_FILE = server.AGENTS_FILE, os.path.join(TMP.name, "image_agents.json")
+        with open(server.AGENTS_FILE, "w", encoding="utf-8") as f:
+            json.dump({"router": {}, "agents": [{"id": "image", "images": True}, {"id": "cl"}]}, f)
+        folder = os.path.join(CODEX_HOME, "generated_images", "01a2bbce-e203-7e23-987b-b3ead8a54cb8")
+        texts = lambda ev: [c["text"] for d in data(ev, "assistant") for c in d["message"]["content"] if c["type"] == "text"]
+        try:
+            agents = server.load_agents()["agents"]
+            self.assertTrue(agents[0]["follow"])
+            handler = server.Handler.__new__(server.Handler)
+            handler._tmp_files = []
+            self.assertIn(server.uploads_rule(), handler.claude_cmd({}, None, agents[0]))
+            self.assertNotIn(server.uploads_rule(), handler.claude_cmd({}, None, agents[1]))
+            with patch.object(server, "UPLOADS", "E:\\a b\\uploads"), patch.object(server.os.path, "abspath", lambda p: p):
+                self.assertEqual(server.uploads_rule(), "Edit(//e/a b/uploads/**)")
+            with patch.dict(os.environ, {"CODEX_HOME": CODEX_HOME}):
+                real = openai_codex.generated_images
+                made = []
+
+                def generated(session):      # 第一次查詢 (執行前) 之後才出現圖片
+                    res = real(session)
+                    if not made:
+                        made.append(1)
+                        os.makedirs(folder)
+                        with open(os.path.join(folder, "exec-1.png"), "wb") as f:
+                            f.write(b"PNGDATA")
+                    return res
+                with patch.object(openai_codex, "generated_images", generated):
+                    ev = graph.graph("畫圖", target_agent="image", model="gpt:")
+                url = next(t for t in texts(ev) if "/uploads/" in t).split("(")[1].rstrip(")")
+                self.assertEqual(call(url)[1], "PNGDATA")
+                self.assertEqual(ev[-1]["code"], 0)
+                sid = openai_codex.SESSION + os.path.basename(folder)
+                ev = graph.graph("再說明", target_agent="image", model="gpt:", agent_sessions={"image@gpt": sid})
+                self.assertIn("resume", calls()[-1]["args"])
+                self.assertFalse([t for t in texts(ev) if "/uploads/" in t])
+            self.assertEqual(openai_codex.generated_images("codex:../../etc"), [])
+        finally:
+            server.AGENTS_FILE = old
+
+    def test_svg_upload(self):
+        put("pic.svg", b"<svg/>")
+        with urllib.request.urlopen(urllib.request.Request(graph.base.GUI + "/uploads/pic.svg")) as r:
+            self.assertEqual(r.headers["Content-Type"], "image/svg+xml")
+            self.assertEqual(r.headers["Content-Disposition"], "attachment")
+
     def test_catalog(self):
         with open(openai_codex.KEY_FILE, "w") as f:
             f.write(GOOD)
@@ -208,6 +257,13 @@ class CodexTest(unittest.TestCase):
                          [("gpt-6.1", "GPT-6.1 Name", True), ("gpt-x", "GPT X", False)])
         os.remove(openai_codex.KEY_FILE)
         self.assertEqual(openai_codex.catalog(), [])
+
+    def test_long_output_is_shortened(self):
+        old = openai_codex.Translator._tool
+        with patch.object(openai_codex.Translator, "_tool", staticmethod(lambda it: (old(it)[0], {"command": "c" * 30000}) if old(it) else None)):
+            ev = gpt()
+        cmd = data(ev, "assistant")[0]["message"]["content"][0]["input"]["command"]
+        self.assertTrue(len(cmd) < 20100 and "未存入對話" in cmd)
 
     def test_usage_limits(self):
         def get(q=""):

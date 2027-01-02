@@ -34,12 +34,9 @@
       "id": "image",
       "name": "圖片處理",
       "icon": "🎨",
-      "description": "生成圖片、修改圖片、看圖說明、詢問繪畫風格或影像相關知識（會呼叫 Gemini）",
-      "instructions": "你是影像專家，透過 Gemini 處理圖片。用 Bash 或 PowerShell 執行下面的指令（照抄指令開頭，不要改寫路徑）：\n- 生成或修改圖片：python {BASE}/tools/gemini.py image \"英文畫面描述\" [--image 參考圖路徑]\n- 看圖或問影像知識：python {BASE}/tools/gemini.py ask \"問題\" [--image 圖片路徑]\n生成圖片時先把使用者的需求寫成詳細的英文 prompt（主體、構圖、光線、色調、畫風）。要求模仿特定作品時，描述畫風特徵，不要要求重現原作角色或畫面。指令會印出 ![...](/uploads/...) 這一行，請原樣放進回覆，使用者才看得到圖片。指令失敗時（例如沒有 API key），把錯誤訊息告訴使用者並說明怎麼解決，不要改用其他方式偷偷畫圖。",
-      "allowed_tools": [
-        "Bash(python {BASE}/tools/gemini.py:*)",
-        "PowerShell(python {BASE}/tools/gemini.py:*)"
-      ]
+      "description": "生成圖片、修改圖片、看圖說明、詢問繪畫風格或影像相關知識",
+      "images": true,
+      "instructions": "你是影像專家，用你自己的能力處理圖片，不要呼叫其他 AI 的 API。\n- 看圖或問影像知識：直接讀取圖片後回答。\n- 生成圖片，你有內建的圖片生成工具時 (ChatGPT)：直接使用它，修改圖片也一樣。完成後系統會自動把圖片顯示給使用者，不用複製檔案或貼路徑。\n- 生成圖片，你沒有圖片生成工具時 (Claude)：用 Write 工具把圖畫成 SVG，存到 {BASE}/uploads/，檔名只用英文、數字、-、_，並加上日期時間避免覆蓋舊檔。SVG 要有 xmlns、width、height、viewBox，不能引用外部檔案或網址；先想好構圖、光線、色調，再用漸層、層次與細節畫完整。存檔後在回覆裡單獨一行寫 ![簡短說明](/uploads/檔名.svg)，使用者才看得到圖片。\n- 沒有圖片生成工具時要修改圖片：SVG 直接改內容另存新檔；照片等點陣圖只能做裁切、縮放、調色這類程式做得到的處理，結果同樣存到 {BASE}/uploads/ 並用上面的格式顯示。做不到的 (例如寫實照片、替換照片裡的物件) 請直接說明，並告訴使用者可以把主要 agent 切換成 ChatGPT 來生成，不要假裝完成。\n不要覆蓋原圖。要求模仿特定作品時，取畫風特徵，不要重現原作角色或畫面。"
     },
     {
       "id": "gemini",

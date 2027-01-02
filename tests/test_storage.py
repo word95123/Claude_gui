@@ -51,6 +51,54 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.request("DELETE", suffix="?revision=2")[0], 200)
         self.assertEqual(self.request("PUT", dict(data, revision=2))[0], 409)
 
+    def test_image_compaction(self):
+        block = {"type":"image", "source":{"type":"base64", "media_type":"image/png", "data":"QUJD"*200}}
+        msg = {"parts":[{"result":[block, block]}], "live":True}
+        path = self.root / "chat.json"
+        with patch.multiple(server, MAX_BODY=2200, UPLOADS=str(self.root)):
+            self.assertEqual(self.request("PUT", {"messages":[msg]})[0], 200)
+            self.assertTrue(self.request("GET")[1]["messages"][0]["live"])
+            self.assertFalse((self.root / "backups").exists())
+            msg["live"] = False
+            data = {"revision":1, "messages":[msg]}
+            path.write_text(json.dumps(data), encoding="utf8")
+            raw = path.read_bytes()
+            with patch.object(server, "write_blob", side_effect=OSError("disk full")):
+                self.assertEqual(self.request("GET")[1], data)
+                self.assertEqual(path.read_bytes(), raw)
+            chat = self.request("GET")[1]
+            self.assertEqual(chat["revision"], 2)
+            self.assertNotIn("QUJD", json.dumps(chat))
+            self.assertEqual(self.request("GET")[1], chat)
+            self.assertEqual([p.read_bytes() for p in self.root.glob("backups/*.json")], [raw])
+            self.assertEqual([p.read_bytes() for p in self.root.glob("tool-*")], [b"ABC"*200])
+            self.assertEqual(self.request("PUT", data)[0], 409)
+            data["revision"] = 2
+            self.assertEqual(len(self.request("PUT", data)[1]["images"]), 2)
+
+    def test_too_large(self):
+        old = {"messages": [{"role": "assistant", "parts": [{"kind": "tool", "result": [
+            {"type": "image", "source": {"type": "base64", "data": "QUJD"}}]}]}]}
+        self.assertEqual(self.request("PUT", old)[0], 200)
+        with patch.multiple(server, MAX_BODY=2 << 20, MAX_DRAIN=10 << 20):
+            code, res = self.request("PUT", {"messages": [{"text": "x" * (3 << 20)}], "revision": 1})
+        self.assertEqual(code, 413)
+        self.assertIn("對話太大，無法儲存", res["error"])
+        self.assertEqual(self.request("GET")[1]["messages"], old["messages"])   # 沒有被覆寫，舊圖片也還在
+        self.assertEqual(self.request("PUT", dict(old, revision=1))[0], 200)
+        self.assertEqual(self.request("GET")[1]["messages"], old["messages"])   # 重新儲存也不會動到舊圖片
+
+    def test_pick(self):
+        self.request("PUT", {"messages": [{"text": "a"}], "title": "t"})
+        pick = {"lead": "gpt", "leadModel": "gpt:gpt-6.1", "model": "opus"}
+        self.assertEqual(self.request("POST", {"pick": dict(pick, other="x"), "revision": 1}, "/meta")[0], 200)
+        chat = self.request("GET")[1]
+        self.assertEqual((chat["pick"], chat["title"], chat["messages"]), (pick, "t", [{"text": "a"}]))
+        self.assertEqual(self.request("POST", {"title": "n", "revision": 2}, "/meta")[0], 200)
+        self.assertEqual(self.request("GET")[1]["pick"], pick)          # 改名稱不影響選擇
+        for bad in ("gpt", {"lead": 1}):
+            self.assertEqual(self.request("POST", {"pick": bad, "revision": 3}, "/meta")[0], 400)
+
     def test_legacy(self):
         (self.root / "chat.json").write_text('{"messages":[]}')
         self.assertEqual(self.request("GET")[1]["revision"], 0)
