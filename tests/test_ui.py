@@ -431,13 +431,26 @@ window.fetch=(u,o)=>{if(!String(u).startsWith('/api/usage'))return of(u,o);asked
   return new Promise(r=>{hold=()=>r(J({limits:[{label:'Current session',percent:8,resets:'',detail:''}],text:'C'}))})};
 USAGE={claude:{},gpt:{}};openPanel('tools');
 const title=()=>$('#usageTitle').textContent,lead=x=>document.querySelector(`.glead[data-lead=${x}]`).click();
-const bars=()=>[...document.querySelectorAll('.ulim')].map(x=>x.querySelector('span').textContent+x.querySelector('b').textContent).join();
+const bars=()=>[...document.querySelectorAll('#usageLimits .ulim')].map(x=>x.querySelector('span').textContent+x.querySelector('b').textContent).join();
 ok('預設查 Claude',title()==='Claude 用量'&&asked.join()==='/api/usage?ai=claude',asked);
 lead('gpt');await W(()=>bars());ok('選 GPT 就顯示 GPT 用量',title()==='GPT 用量'&&bars()==='本週75%',title()+bars());
 hold();await W(()=>!USAGE.claude.busy);ok('Claude 較晚回來也不會蓋掉',title()==='GPT 用量'&&bars()==='本週75%',bars());
 lead('claude');ok('切回 Claude 直接用查過的',title()==='Claude 用量'&&bars()==='目前工作階段 (5 小時)8%'&&asked.length===2,bars()+asked);
 settings.mode='claude';settings.model='gpt:';applySettings();ok('CLI 模式也會切換',title()==='GPT 用量'&&bars()==='本週75%',bars());
 await go('hi');ok('GPT 跑完會更新',asked.at(-1)==='/api/usage?ai=gpt&refresh=1',asked);
+// 審核 AI 的剩餘用量
+settings.mode='graph';settings.model='';GEM={configured:true,models:[]};USAGE={claude:{at:Date.now(),data:{limits:[]}},gpt:{}};asked.length=0;applySettings();
+const rv=$('#reviewUsage'),rb=$('#usageReview'),main_=()=>$('#usageLimits').children.length;
+ok('預設收起，不會多查',rv.hidden&&asked.length===0&&rb.nextElementSibling===$('#usageRefresh'),asked);
+rb.click();await W(()=>rv.querySelector('b'));
+ok('顯示審核 AI 的剩餘用量',!rv.hidden&&asked.join()==='/api/usage?ai=gpt'&&rv.querySelector('[data-ai=gpt] b').textContent==='剩餘 25%'&&title()==='Claude 用量'&&main_()===0,rv.textContent+asked);
+ok('Gemini 說明查不到',rv.querySelector('[data-ai=gemini]').textContent.includes('沒有提供剩餘額度'));
+ok('面板沒有橫向溢出',$('#usageCard').scrollWidth<=$('#usageCard').clientWidth);
+settings.discussOff=['gpt'];applySettings();ok('只列有勾選的',!rv.querySelector('[data-ai=gpt]')&&!!rv.querySelector('[data-ai=gemini]'));
+settings.discussOff=[];settings.discuss=false;applySettings();ok('討論關閉時說明',rv.textContent.includes('沒有審核 AI'));settings.discuss=true;
+GPT.problem='尚未登入';applySettings();ok('不能用時顯示原因',rv.querySelector('[data-ai=gpt]').textContent.includes('尚未登入')&&!rv.querySelector('b'));GPT.problem='';
+lead('gpt');ok('GPT 主導時審核 AI 是 Claude',title()==='GPT 用量'&&!!rv.querySelector('[data-ai=claude]')&&!rv.querySelector('[data-ai=gpt]'));
+rb.click();ok('可以收起並記住',rv.hidden&&JSON.parse(localStorage.cg_settings).reviewUsage===false);
 """
 
 # 多個對話同時執行；草稿與附件各自保留

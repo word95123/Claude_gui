@@ -32,7 +32,7 @@ if "路由器" in text:
                      ("QUOTA", pick("quota", "cl")), ("SLOW", pick("slow", "cl")), ("LIST", text), ("ECHO", json.dumps({"agent": "cl", "task": json.dumps(text)})), ("BAD", "??")):
         if key in msg:
             out({"result": res, "total_cost_usd": 0}); break
-elif "請預測使用者" in text:
+elif "建議使用者接下來最值得處理的一件事" in text:
     ok = sys.argv[sys.argv.index("--tools") + 1] == "" and all(x in sys.argv for x in ("--no-session-persistence", "--safe-mode", "--strict-mcp-config", "haiku"))
     out({"result": "NONE" if "THANKS" in text else "「幫我補上測試」\n多餘的說明", "is_error": "BROKEN" in text or not ok})
 else:

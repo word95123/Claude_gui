@@ -252,6 +252,10 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
 .ubar{height:6px;background:var(--border);border-radius:999px;overflow:hidden;margin:5px 0 3px}
 .ubar i{display:block;height:100%;background:var(--accent);border-radius:999px;transition:width .3s}
 .ubar i.warn{background:#d4a017}.ubar i.full{background:var(--err)}
+#usageReview{font-size:12px;padding:2px 8px;border:1px solid var(--border)}
+#usageReview[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
+#reviewUsage{margin-top:12px;border-top:1px solid var(--border);padding-top:8px}
+#reviewUsage h4{margin:8px 0 0;font-size:13px}
 #usageMore{font-size:12px;margin-top:8px}
 #usageMore summary{cursor:pointer;color:var(--muted)}
 #usageMore pre{white-space:pre-wrap;font-size:11px;background:var(--code);border:1px solid var(--border);border-radius:8px;padding:8px;margin:6px 0 0;max-height:260px;overflow:auto}
@@ -431,7 +435,7 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
           <button class="modechip" id="modeChip"></button>
           <span id="modelField"><select id="model" title="模型" aria-label="模型"><optgroup id="claudeModels" label="Claude"></optgroup><optgroup id="gptModels" label="ChatGPT"></optgroup><optgroup id="gemModels" label="Gemini"></optgroup></select><button id="modelBtn" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu"></button></span>
           <div class="grow"><button class="modechip" id="useTip" title="把建議填入輸入框" hidden>Tab 採用</button></div>
-          <label id="tipSw" title="下一步建議：回答完成後，在輸入框顯示建議的下一則訊息，按 Tab 採用。每次額外呼叫 Claude Haiku，包含 GPT、Gemini、圖形模式的當輪問答文字也會送給 Claude">💡<span class="sw"><input type="checkbox" id="tipToggle" aria-label="下一步建議"><span></span></span></label>
+          <label id="tipSw" title="下一步建議：回答完成後，在輸入框以灰字顯示建議接著處理的事項，按 Tab 採用。每次額外呼叫 Claude Haiku，包含 GPT、Gemini、圖形模式的當輪問答文字也會送給 Claude">💡<span class="sw"><input type="checkbox" id="tipToggle" aria-label="下一步建議"><span></span></span></label>
           <button id="send" title="送出 (Enter)">↑</button>
         </div>
       </div>
@@ -455,11 +459,13 @@ details.tool pre{margin:6px 0;max-height:360px;font-size:12px;white-space:pre-wr
     <div class="tcard" id="usageCard">
       <div class="trow">
         <span>📈</span><span class="tt" id="usageTitle">Claude 用量</span>
+        <button class="ib" id="usageReview" title="查看審核 AI 的剩餘用量" aria-expanded="false" aria-controls="reviewUsage">審核 AI</button>
         <button class="ib" id="usageRefresh" title="重新查詢" style="font-size:14px;padding:2px 6px">⟳</button>
       </div>
       <div class="tdesc" id="usageStatus">訂閱方案的額度</div>
       <div id="usageLimits"></div>
       <details id="usageMore" hidden><summary>完整內容</summary><pre></pre></details>
+      <div id="reviewUsage" hidden></div>
     </div>
     <div class="tcard" id="pluginCard">
       <div class="trow"><span>🧩</span><span class="tt">Plugin</span>
@@ -876,7 +882,7 @@ $('#msgs').addEventListener('click', e => {
   autosize(); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
 });
 // ---------- 下一步建議 ----------
-// 回答完成後請伺服器預測下一則訊息，用灰字顯示在空的輸入框，按 Tab (或旁邊的按鈕) 才會填入
+// 回答完成後請伺服器建議接著處理的事項，用灰字顯示在空的輸入框，按 Tab (或旁邊的按鈕) 才會填入
 function tipText(){
   const c = cur(), mode = settings.mode || 'claude';
   if (!settings.suggest || !c || !tips.has(c.id) || curRun()) return '';
@@ -1378,36 +1384,60 @@ var AUTH_HINT = '<div class="meta">🔑 這是 Claude Code 的登入失效，不
 const USAGE_LABEL = {'current session': '目前工作階段 (5 小時)', 'current week (all models)': '本週 (所有模型)'};
 var USAGE = {claude: {}, gpt: {}};   // 兩家分開記 {busy, at, data, err}，查詢途中切換也不會顯示錯
 const usageAi = () => pmIsGpt() ? 'gpt' : 'claude';
-function renderUsage(){
-  const ai = usageAi(), u = USAGE[ai], d = u.data || {}, limits = d.limits || [], box = $('#usageLimits');
-  $('#usageTitle').textContent = (ai === 'gpt' ? 'GPT' : 'Claude') + ' 用量';
-  $('#usageRefresh').disabled = !!u.busy;
-  box.innerHTML = '';
+// 審核 AI = MCP 面板「AI 討論」勾選的；Gemini API 沒有查詢額度的方法
+const usageReviewers = () => settings.discuss === false ? [] : discussWho().filter(w => w.on);
+const usageShown = () => [...new Set([usageAi(), ...(settings.reviewUsage ? usageReviewers().filter(w => !w.problem && USAGE[w.id]).map(w => w.id) : [])])];
+function drawLimits(box, limits, left){   // left：數字顯示剩餘 (長條一樣是已使用)
   for (const l of limits){
     const p = Math.max(0, Math.min(100, l.percent)), el = document.createElement('div');
     el.className = 'ulim';
     el.innerHTML = '<div class="uh"><span></span><b></b></div><div class="ubar"><i></i></div><div class="tdesc"></div>';
     el.querySelector('span').textContent = USAGE_LABEL[l.label.toLowerCase()] || l.label;
-    el.querySelector('b').textContent = l.percent + '%';
+    el.querySelector('b').textContent = left ? `剩餘 ${+(100 - p).toFixed(1)}%` : l.percent + '%';
     const bar = el.querySelector('i');
     bar.style.width = p + '%'; bar.className = p >= 90 ? 'full' : p >= 70 ? 'warn' : '';
     el.querySelector('.tdesc').textContent = [l.detail, l.resets ? '重置：' + l.resets : ''].filter(Boolean).join(' · ');
     box.appendChild(el);
   }
+}
+function usageText(ai){
+  const u = USAGE[ai], d = u.data;
+  return u.busy ? '查詢中…' : u.err ? '⚠ 查詢失敗：' + u.err : !d ? '訂閱方案的額度'
+    : d.note || (d.limits?.length ? '更新於 ' + new Date(d.fetched || u.at).toLocaleTimeString() : '沒有額度資訊 (可能是用 API key 計費)');
+}
+function renderUsage(){
+  const ai = usageAi(), d = USAGE[ai].data || {}, box = $('#usageLimits');
+  $('#usageTitle').textContent = (ai === 'gpt' ? 'GPT' : 'Claude') + ' 用量';
+  $('#usageRefresh').disabled = usageShown().some(x => USAGE[x].busy);
+  box.innerHTML = ''; drawLimits(box, d.limits || []);
   $('#usageMore').hidden = !d.text;
   $('#usageMore pre').textContent = d.text || '';
-  $('#usageStatus').textContent = u.busy ? '查詢中…' : u.err ? '⚠ 查詢失敗：' + u.err : !u.data ? '訂閱方案的額度'
-    : d.note || (limits.length ? '更新於 ' + new Date(d.fetched || u.at).toLocaleTimeString()
-      : '沒有額度資訊 (可能是用 API key 計費，請看完整內容)');
+  $('#usageStatus').textContent = usageText(ai);
+  const rev = $('#reviewUsage'), who = usageReviewers();
+  $('#usageReview').setAttribute('aria-expanded', !!settings.reviewUsage);
+  rev.hidden = !settings.reviewUsage; rev.innerHTML = '';
+  if (rev.hidden) return;
+  rev.innerHTML = who.length ? '' : '<div class="tdesc">目前沒有審核 AI，請在 MCP 面板的「AI 討論」開啟</div>';
+  for (const w of who){
+    const el = document.createElement('div'); el.dataset.ai = w.id;
+    el.innerHTML = `<h4>${w.icon} ${esc(w.name)}</h4><div class="tdesc"></div>`;
+    el.querySelector('.tdesc').textContent = w.problem ? '⚠ ' + w.problem
+      : USAGE[w.id] ? usageText(w.id) : 'Google 沒有提供剩餘額度的查詢，請到 AI Studio 查看';
+    if (!w.problem) drawLimits(el, USAGE[w.id]?.data?.limits || [], true);
+    rev.appendChild(el);
+  }
 }
 async function loadUsage(force){
-  const ai = usageAi(), u = USAGE[ai];
-  if (u.busy || (!force && Date.now() - (u.at || 0) < 60000)) return;
-  u.busy = true; renderUsage();
-  try { u.data = await apiJson('/api/usage?ai=' + ai + (force ? '&refresh=1' : '')); u.at = Date.now(); u.err = ''; }
-  catch(e){ u.err = e.message; }
-  finally { u.busy = false; renderUsage(); }
+  await Promise.all(usageShown().map(async ai => {
+    const u = USAGE[ai];
+    if (u.busy || (!force && Date.now() - (u.at || 0) < 60000)) return;
+    u.busy = true; renderUsage();
+    try { u.data = await apiJson('/api/usage?ai=' + ai + (force ? '&refresh=1' : '')); u.at = Date.now(); u.err = ''; }
+    catch(e){ u.err = e.message; }
+    finally { u.busy = false; renderUsage(); }
+  }));
 }
+$('#usageReview').onclick = () => { settings.reviewUsage = !settings.reviewUsage; saveSettings(); applySettings(); };
 $('#usageRefresh').onclick = () => loadUsage(true);
 
 // ---------- Plugin ----------

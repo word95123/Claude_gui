@@ -39,7 +39,7 @@
 - **執行過程**：即時顯示文字、工具呼叫（可展開看輸入與結果）、花費與耗時
 - **斜線指令**：輸入 `/help` 看目前的 CLI 支援哪些。GPT 有 `/status`、`/mcp`、`/plugin`、`/features`、`/doctor` 等，會執行對應的 `codex` 子指令；Claude 可直接輸入 `/context`、`/cost`、`/model`、skills 等（交給 `claude -p`，不花費額度）；`/plugin`、`/mcp list`、`/doctor` 這類互動式指令會改用對應的 CLI 子指令執行（例如 `/plugin install frontend-design@claude-plugins-official` → `claude plugin install …`）。輸入 `/help` 看完整用法
 - **多輪對話**：用 `--resume <session_id>` 接續同一個 Claude session
-- **下一步建議**：輸入框下方的 💡 開關（預設關閉）。開啟後，回答完成時會在輸入框以灰字顯示建議的下一則訊息，按 Tab 採用。每次回答會多呼叫一次 Claude Haiku，GPT、Gemini 的對話內容也會送到 Claude；Shell 模式沒有這個功能
+- **下一步建議**：輸入框下方的 💡 開關（預設關閉）。開啟後，回答完成時會在輸入框以灰字顯示建議接著處理的事項（例如還沒完成或待確認的工作），按 Tab 採用。每次回答會多呼叫一次 Claude Haiku，GPT、Gemini 的對話內容也會送到 Claude；Shell 模式沒有這個功能
 - **圖形模式（多 agent）**：最上面選 Claude（預設）或 ChatGPT 當主要 agent，由「中繼」判斷訊息該交給誰，再分派給適合的 agent，並以關係圖即時顯示狀態（見[下方說明](#圖形模式多-agent)）
 - **Shell 模式**：直接執行 PowerShell（Windows）或 bash 指令
 - **圖片與檔案**：貼上、拖曳或點 📎 上傳（單檔上限 20MB）。圖片會顯示預覽；其他檔案（文件、程式碼、CSV、PDF…）以檔案卡片顯示，Claude 會依檔案類型讀取。Word 檔（`.docx`；`.doc`、`.rtf`、`.odt` 需要本機裝有 Microsoft Word）上傳時會自動轉出一份 `.txt`，讓 Claude 不需額外權限就能讀取內容。Shell 模式下附件路徑在 `$FILES`，圖片另外在 `$IMAGES`
@@ -52,7 +52,7 @@
 - 支援深色模式
 - **主題標籤**：新對話畫面可點選主題（LAN、LED、AVSystem…），自動在訊息前加上 `[主題]`
 - **助理**：把 email、天氣、JIRA issue 等資訊整理成今日摘要（見[下方說明](#助理今日摘要)）
-- **用量**：右側 🧰 工具面板跟著目前選的 AI 顯示額度，選 Claude 是 `/usage`，選 GPT 是 ChatGPT 訂閱的額度（用 API key 時沒有額度可顯示）；開啟面板、切換 AI 與每次執行完會自動更新
+- **用量**：右側 🧰 工具面板跟著目前選的 AI 顯示額度，選 Claude 是 `/usage`，選 GPT 是 ChatGPT 訂閱的額度（用 API key 時沒有額度可顯示）；開啟面板、切換 AI 與每次執行完會自動更新。⟳ 旁的「審核 AI」按鈕可展開 [AI 討論](#ai-討論)審查者的剩餘額度（Google 沒有提供 Gemini 剩餘額度的查詢，只會顯示說明）
 
 ## 架構
 
